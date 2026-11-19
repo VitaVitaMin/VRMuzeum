@@ -2,74 +2,177 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#080B14">
+  <meta name="color-scheme" content="dark">
   <title>Виртуальный Музей 360</title>
-  <meta name="description" content="Интерактивный виртуальный 3D-музей с панорамами 360°, информационными карточками экспонатов и поддержкой VR Cardboard">
+  <meta name="description" content="Интерактивный виртуальный 3D-музей: панорамы 360°, обучение, карточки экспонатов, прогресс осмотра и VR-режим с управлением взглядом для очков Cardboard.">
   <meta property="og:title" content="Виртуальный Музей 360">
-  <meta property="og:description" content="Интерактивный виртуальный 3D-музей с панорамами 360°, информационными карточками экспонатов и поддержкой VR Cardboard">
+  <meta property="og:description" content="Интерактивный виртуальный 3D-музей с панорамами 360°, обучением и VR-режимом.">
+  <meta property="og:type" content="website">
 
-  <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
-  <script src="https://unpkg.com/aframe-look-at-component@0.8.0/dist/aframe-look-at-component.min.js"></script>
+  <!-- A-Frame подключается локально: музей работает без интернета и быстрее грузится -->
+  <link rel="preload" href="vendor/aframe.min.js" as="script">
   <link rel="stylesheet" href="style.css">
+  <script src="vendor/aframe.min.js"></script>
 </head>
 <body>
 
   <noscript>
-    <div style="position:fixed;inset:0;background:#080B14;color:#fff;display:flex;align-items:center;justify-content:center;font-family:sans-serif;font-size:18px;text-align:center;padding:20px;z-index:9999;">
+    <div class="noscript-screen">
       <p>Для работы Виртуального Музея 360° необходим JavaScript.<br>Пожалуйста, включите его в настройках браузера.</p>
     </div>
   </noscript>
 
-  <!-- ── Загрузочный экран ── -->
-  <div id="loading-screen">
+  <!-- ── Загрузочный экран ─────────────────────────────────────────────── -->
+  <div id="loading-screen" aria-live="polite">
     <div class="loader-wrap">
       <div class="loader-ring"></div>
       <div class="loader-logo">🏛</div>
     </div>
-    <p class="loader-text">Загрузка музея<span class="loader-dots"></span></p>
-  </div>
-
-  <!-- ── Верхний UI ── -->
-  <div id="ui-header">
-    <div class="ui-eyebrow">🏛 Виртуальный Музей</div>
-    <h1 id="room-title">Главный зал</h1>
-    <div class="ui-sub-row">
-      <span id="device-mode-badge">Определение...</span>
+    <div class="loader-copy">
+      <p class="loader-text">Загрузка музея<span class="loader-dots"></span></p>
+      <div class="loader-track"><div class="loader-bar" id="loading-bar"></div></div>
+      <p class="loader-hint" id="loading-hint">Готовим залы и экспонаты</p>
     </div>
   </div>
 
-  <!-- ── Кнопка VR (мобильные) ── -->
-  <button id="custom-vr-btn">
-    <span>👓</span>
-    <span>Режим VR</span>
-  </button>
+  <!-- ── Верхний UI ────────────────────────────────────────────────────── -->
+  <header id="ui-header">
+    <div class="ui-topline">
+      <div class="ui-eyebrow">🏛 Виртуальный музей</div>
+      <span id="device-mode-badge">Определение…</span>
+    </div>
+    <h1 id="room-title">Главный зал</h1>
+    <p id="room-subtitle">Постоянная экспозиция</p>
+    <div class="ui-progress" title="Осмотрено экспонатов">
+      <div class="ui-progress-track"><div class="ui-progress-fill" id="ui-progress-fill"></div></div>
+      <span id="ui-progress-text" class="ui-progress-text">0 / 0</span>
+    </div>
+  </header>
 
-  <!-- ── Подсказки ── -->
+  <!-- ── Кнопки управления ─────────────────────────────────────────────── -->
+  <nav id="top-actions" aria-label="Управление музеем">
+    <button class="icon-btn" id="help-btn" type="button" title="Обучение и подсказки" aria-label="Обучение и подсказки">
+      <span aria-hidden="true">?</span>
+    </button>
+    <button class="icon-btn" id="rooms-btn" type="button" title="Залы музея" aria-label="Залы музея">
+      <span aria-hidden="true">🏛</span>
+    </button>
+    <button class="icon-btn" id="settings-btn" type="button" title="Настройки" aria-label="Настройки">
+      <span aria-hidden="true">⚙</span>
+    </button>
+  </nav>
+
+  <!-- ── Панель залов ──────────────────────────────────────────────────── -->
+  <section id="rooms-panel" class="ui-popover" aria-label="Залы музея" aria-hidden="true">
+    <div class="popover-head">
+      <div>
+        <div class="popover-eyebrow">Навигация</div>
+        <h2>Залы музея</h2>
+      </div>
+      <button class="popover-close" id="rooms-close-btn" type="button" aria-label="Закрыть">✕</button>
+    </div>
+    <div id="rooms-list" class="rooms-list"></div>
+    <div class="popover-foot">
+      <span id="rooms-progress">0 / 0 экспонатов</span>
+      <button class="text-btn" id="rooms-reset-btn" type="button">Сбросить прогресс</button>
+    </div>
+  </section>
+
+  <!-- ── Панель настроек ──────────────────────────────────────────────── -->
+  <section id="settings-panel" class="ui-popover" aria-label="Настройки" aria-hidden="true">
+    <div class="popover-head">
+      <div>
+        <div class="popover-eyebrow">Персонально</div>
+        <h2>Настройки</h2>
+      </div>
+      <button class="popover-close" id="settings-close-btn" type="button" aria-label="Закрыть">✕</button>
+    </div>
+
+    <div class="setting-group">
+      <div class="setting-label">Удержание взгляда в VR</div>
+      <div class="segmented" id="settings-gaze" role="group" aria-label="Длительность удержания взгляда">
+        <button type="button" data-gaze="1500">1,5 с</button>
+        <button type="button" data-gaze="2000">2 с</button>
+        <button type="button" data-gaze="2500">2,5 с</button>
+        <button type="button" data-gaze="3000">3 с</button>
+      </div>
+      <p class="setting-note">Чем дольше удержание, тем меньше случайных срабатываний.</p>
+    </div>
+
+    <label class="switch-row">
+      <span class="switch-copy">
+        <span class="switch-title">Звуки интерфейса</span>
+        <span class="switch-desc">Мягкие сигналы при выборе объектов</span>
+      </span>
+      <input type="checkbox" id="settings-sound" class="switch-input">
+      <span class="switch-ui" aria-hidden="true"></span>
+    </label>
+
+    <label class="switch-row">
+      <span class="switch-copy">
+        <span class="switch-title">Подписи маркеров</span>
+        <span class="switch-desc">Показывать названия рядом с точками</span>
+      </span>
+      <input type="checkbox" id="settings-labels" class="switch-input">
+      <span class="switch-ui" aria-hidden="true"></span>
+    </label>
+
+    <label class="switch-row">
+      <span class="switch-copy">
+        <span class="switch-title">Меньше движения</span>
+        <span class="switch-desc">Отключить пульсацию маркеров</span>
+      </span>
+      <input type="checkbox" id="settings-motion" class="switch-input">
+      <span class="switch-ui" aria-hidden="true"></span>
+    </label>
+
+    <div class="settings-actions">
+      <button class="secondary-btn" id="settings-tutorial-btn" type="button">🎓 Пройти обучение</button>
+      <button class="secondary-btn danger" id="settings-reset-btn" type="button">↺ Сбросить прогресс</button>
+    </div>
+    <p class="settings-storage">Прогресс и настройки сохраняются в этом браузере.</p>
+  </section>
+
+  <!-- ── Подсказки ────────────────────────────────────────────────────── -->
   <div id="pc-hint">
-    <span>🖱 Тяните для вращения</span>
+    <span>🖱 Тяните мышью — осмотреться</span>
     <span class="hint-sep">·</span>
-    <span>Нажмите на маркер</span>
+    <span>Клик по маркеру — экспонат</span>
+    <span class="hint-sep">·</span>
+    <span>?</span>
   </div>
   <div id="mobile-hint">
-    <span>👆 Свайп для вращения</span>
+    <span>👆 Свайп — осмотреться</span>
     <span class="hint-sep">·</span>
-    <span>Нажмите на маркер</span>
+    <span>Тап по маркеру — экспонат</span>
   </div>
 
-  <!-- ── A-Frame сцена ── -->
+  <!-- ── Кнопка VR (мобильные) ─────────────────────────────────────────── -->
+  <button id="custom-vr-btn" type="button">
+    <span aria-hidden="true">👓</span>
+    <span>Режим VR</span>
+  </button>
+  <button id="vr-exit-btn" type="button">Выйти из VR</button>
+
+  <!-- ── Уведомления ──────────────────────────────────────────────────── -->
+  <div id="toast-container" aria-live="polite" aria-atomic="false"></div>
+
+  <!-- ── A-Frame сцена ────────────────────────────────────────────────── -->
   <a-scene
     id="museum-scene"
     embedded
     loading-screen="enabled: false"
     vr-mode-ui="enabled: false"
-    renderer="colorManagement: true; antialias: true;"
+    device-orientation-permission-ui="enabled: false"
+    renderer="colorManagement: true; antialias: true; powerPreference: high-performance"
   >
-    <a-light type="ambient" color="#FFFFFF" intensity="1.8"></a-light>
+    <a-entity light="type: ambient; color: #FFFFFF; intensity: 1.4"></a-entity>
 
-    <!-- 360° панорамы: side: back гарантирует отображение текстуры внутри купола на всех мобильных устройствах -->
-    <a-sky id="sky-pano"          src="assets/360_1.jpg" rotation="0 -90 0" material="shader: flat; side: back; transparent: true; opacity: 1; color: #FFFFFF"></a-sky>
-    <a-sky id="sky-pano-incoming" src=""                 rotation="0 -90 0" visible="false" material="shader: flat; side: back; transparent: true; opacity: 0; color: #FFFFFF"></a-sky>
+    <!-- Панорама 360°: side: back показывает текстуру изнутри сферы -->
+    <a-sky id="sky-pano" src="assets/123.jpg" rotation="0 -90 0"
+           material="shader: flat; side: back; color: #FFFFFF"></a-sky>
 
     <!-- Контейнеры объектов -->
     <a-entity id="links-container"></a-entity>
@@ -77,83 +180,141 @@
     <a-entity id="modal-container"></a-entity>
 
     <!-- Курсор мыши (ПК и мобильный не-VR) -->
-    <a-entity id="mouse-cursor" cursor="rayOrigin: mouse" raycaster="objects: .clickable; far: 50"></a-entity>
+    <a-entity id="mouse-cursor" cursor="rayOrigin: mouse"
+              raycaster="objects: .clickable; far: 60; interval: 40"></a-entity>
 
     <!-- Камера -->
     <a-entity id="camera-rig" position="0 0 0">
       <a-camera
         id="main-camera"
         position="0 0 0"
-        look-controls="enabled: false"
+        fov="80"
+        look-controls="enabled: true"
         wasd-controls="enabled: false"
       >
-        <!-- VR прицел (только Cardboard) — едва заметная микро-точка (не утомляет зрение) -->
-        <a-entity
-          id="vr-cursor"
-          visible="false"
-          cursor="fuse: false"
-          raycaster="objects: .clickable; enabled: false; far: 50; interval: 20"
-          position="0 0 -2.5"
-        >
-          <a-circle
-            radius="0.007"
-            material="color: #FFFFFF; shader: flat; transparent: true; opacity: 0.35; depthTest: false"
-          ></a-circle>
+        <!-- Прицел для VR (управление взглядом) -->
+        <a-entity id="vr-cursor"
+                  cursor="fuse: false; rayOrigin: entity"
+                  raycaster="objects: .clickable; far: 60; interval: 50; enabled: false">
         </a-entity>
+
+        <!-- 3D-интерфейс внутри VR (создаётся в museum-core.js) -->
+        <a-entity id="vr-hud" visible="false"></a-entity>
+
+        <!-- Затемнение для бесшовных переходов между залами -->
+        <a-sphere id="fade-sphere" radius="0.5"
+                  material="shader: flat; color: #000000; side: back; transparent: true; opacity: 0"></a-sphere>
       </a-camera>
     </a-entity>
   </a-scene>
 
-  <!-- ── VR Cardboard диалог ── -->
-  <div id="vr-modal" style="display:none;">
+  <!-- ── HTML карточка экспоната (обычный режим) ───────────────────────── -->
+  <div id="exhibit-overlay" role="dialog" aria-modal="true" aria-labelledby="exhibit-modal-title" aria-hidden="true">
+    <article class="exhibit-card" id="exhibit-card">
+      <button class="exhibit-close-btn" id="exhibit-close-btn" type="button" aria-label="Закрыть карточку">✕</button>
+
+      <div class="exhibit-img-wrap" id="exhibit-img-wrap">
+        <img id="exhibit-img" src="" alt="">
+        <div class="exhibit-img-shade" aria-hidden="true"></div>
+        <span class="exhibit-category" id="exhibit-category"></span>
+      </div>
+
+      <div class="exhibit-info">
+        <div class="exhibit-topline">
+          <span class="exhibit-badge">🏛 Экспонат музея</span>
+          <span class="exhibit-visited" id="exhibit-visited-badge">✓ Просмотрено</span>
+        </div>
+        <h2 class="exhibit-title" id="exhibit-modal-title"></h2>
+        <div class="exhibit-meta" id="exhibit-meta"></div>
+        <div class="exhibit-divider"></div>
+        <p class="exhibit-desc" id="exhibit-desc"></p>
+        <div class="exhibit-fact" id="exhibit-fact-wrap">
+          <span class="exhibit-fact-icon" aria-hidden="true">💡</span>
+          <p id="exhibit-fact"></p>
+        </div>
+
+        <div class="exhibit-footer">
+          <button class="exhibit-nav-btn" id="exhibit-prev" type="button">‹ Назад</button>
+          <span class="exhibit-counter" id="exhibit-counter">1 / 1</span>
+          <button class="exhibit-nav-btn" id="exhibit-next" type="button">Далее ›</button>
+        </div>
+      </div>
+    </article>
+  </div>
+
+  <!-- ── Обучение ─────────────────────────────────────────────────────── -->
+  <div id="tutorial-overlay" role="dialog" aria-modal="true" aria-labelledby="tutorial-title" aria-hidden="true">
+    <div class="tutorial-card">
+      <div class="tutorial-head">
+        <div class="tutorial-icon" id="tutorial-icon" aria-hidden="true">👋</div>
+        <div class="tutorial-heading">
+          <div class="tutorial-eyebrow">Обучение · <span id="tutorial-step-label">1 из 5</span></div>
+          <h2 id="tutorial-title">Добро пожаловать в музей</h2>
+        </div>
+        <button class="popover-close" id="tutorial-skip" type="button" aria-label="Пропустить обучение">✕</button>
+      </div>
+
+      <div class="tutorial-body" id="tutorial-body"></div>
+
+      <div class="tutorial-footer">
+        <div class="tutorial-dots" id="tutorial-dots" aria-hidden="true"></div>
+        <div class="tutorial-bottom">
+          <label class="tutorial-check">
+            <input type="checkbox" id="tutorial-dont-show" checked>
+            <span>Больше не показывать</span>
+          </label>
+          <div class="tutorial-nav">
+            <button class="secondary-btn" id="tutorial-back" type="button">Назад</button>
+            <button class="primary-btn" id="tutorial-next" type="button">Далее</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── VR Cardboard диалог ──────────────────────────────────────────── -->
+  <div id="vr-modal" role="dialog" aria-modal="true" aria-labelledby="vr-modal-title" aria-hidden="true">
     <div class="vr-modal-card">
-      <div class="vr-modal-icon">👓</div>
-      <h2>Режим VR Cardboard</h2>
+      <div class="vr-modal-icon" aria-hidden="true">👓</div>
+      <h2 id="vr-modal-title">Режим VR</h2>
+      <p class="vr-modal-lead">Для очков Cardboard и VR-шлемов. Управление — взглядом.</p>
+
       <div class="vr-modal-steps">
         <div class="vr-step">
           <span class="vr-step-num">1</span>
-          <span>Поверните телефон горизонтально и вставьте в очки Cardboard</span>
+          <span>Поверните телефон горизонтально и вставьте в очки</span>
         </div>
         <div class="vr-step">
           <span class="vr-step-num">2</span>
-          <span>Разрешите доступ к <b>датчикам положения (гироскопу)</b> для свободного обзора</span>
+          <span>Разрешите доступ к <b>датчикам положения</b>, чтобы обзор следовал за головой</span>
         </div>
         <div class="vr-step">
           <span class="vr-step-num">3</span>
-          <span><b>Управление взглядом:</b> наведите прицел на маркер и удерживайте <b>2 сек</b></span>
+          <span><b>Управление взглядом:</b> наведите прицел на объект и удерживайте <b>2 секунды</b></span>
+        </div>
+        <div class="vr-step">
+          <span class="vr-step-num">4</span>
+          <span>Выход — кнопка <b>«Выход»</b> в нижнем углу обзора или клавиша <b>Esc</b></span>
         </div>
       </div>
-      <div id="vr-permission-status" style="display:none; margin-bottom:14px; font-size:13px; color:#F59E0B; background:rgba(245,158,11,0.1); padding:8px 12px; border-radius:10px; border:1px solid rgba(245,158,11,0.25); text-align:left;"></div>
+
+      <div id="vr-permission-status" class="vr-status" style="display:none;"></div>
+      <p class="vr-modal-note" id="vr-support-note">Стереорежим включится автоматически, даже если браузер не поддерживает WebXR.</p>
+
       <div class="vr-modal-buttons">
-        <button id="vr-start-btn"  class="vr-btn-primary">Разрешить датчики и войти в VR</button>
-        <button id="vr-cancel-btn" class="vr-btn-secondary">Отмена</button>
+        <button id="vr-start-btn" class="vr-btn-primary" type="button">Войти в VR</button>
+        <button id="vr-cancel-btn" class="vr-btn-secondary" type="button">Отмена</button>
       </div>
     </div>
   </div>
 
-  <!-- ── HTML Карточка экспоната (non-VR) ── -->
-  <div id="exhibit-overlay" role="dialog" aria-modal="true" aria-labelledby="exhibit-modal-title">
-    <div class="exhibit-card" id="exhibit-card">
-      <button class="exhibit-close-btn" id="exhibit-close-btn" aria-label="Закрыть">✕</button>
-      <div class="exhibit-img-wrap" id="exhibit-img-wrap">
-        <img id="exhibit-img" src="" alt="Фото экспоната">
-      </div>
-      <div class="exhibit-info">
-        <div class="exhibit-badge">🏛 ЭКСПОНАТ МУЗЕЯ</div>
-        <h2 class="exhibit-title" id="exhibit-modal-title"></h2>
-        <div class="exhibit-divider"></div>
-        <p class="exhibit-desc" id="exhibit-desc"></p>
-      </div>
-    </div>
-  </div>
-
-  <!-- ── Debug панель ── -->
-  <button id="debug-toggle-btn" title="Служебная панель">⚙️ DEBUG</button>
+  <!-- ── Debug панель ─────────────────────────────────────────────────── -->
+  <button id="debug-toggle-btn" type="button" title="Служебная панель (клавиша `)">⚙️ DEBUG</button>
 
   <div id="debug-panel" style="display:none;">
     <div class="debug-header">
-      <h3>🛠️ Debug Консоль</h3>
-      <button class="debug-close-btn" id="debug-close-btn" title="Закрыть">✕</button>
+      <h3>🛠️ Debug-консоль</h3>
+      <button class="debug-close-btn" id="debug-close-btn" type="button" title="Закрыть">✕</button>
     </div>
     <div class="debug-section">
       <div class="debug-section-title">Быстрый переход в зал:</div>
@@ -162,17 +323,17 @@
     <div class="debug-section">
       <div class="debug-section-title">Координаты взгляда (x y z):</div>
       <div id="debug-coord-val" class="debug-coord-display">0.00 0.00 -3.00</div>
-      <button id="debug-copy-coords-btn" class="debug-copy-btn">📋 Скопировать для config.js</button>
+      <button id="debug-copy-coords-btn" class="debug-copy-btn" type="button">📋 Скопировать для config.js</button>
     </div>
     <div class="debug-section">
       <div class="debug-section-title">Метрики и устройство:</div>
       <div class="debug-metrics-grid">
         <div class="debug-metric-box">
-          <div class="debug-metric-label">FPS / Рендер:</div>
+          <div class="debug-metric-label">FPS / рендер:</div>
           <div id="debug-fps-val" class="debug-metric-val">60 FPS</div>
         </div>
         <div class="debug-metric-box">
-          <div class="debug-metric-label">Текущая комната:</div>
+          <div class="debug-metric-label">Текущий зал:</div>
           <div id="debug-current-room" class="debug-metric-val">—</div>
         </div>
         <div class="debug-metric-box">
@@ -181,17 +342,35 @@
         </div>
         <div class="debug-metric-box">
           <div class="debug-metric-label">Режим устройства:</div>
-          <div id="debug-device-val" class="debug-metric-val">Определение...</div>
+          <div id="debug-device-val" class="debug-metric-val">Определение…</div>
+        </div>
+        <div class="debug-metric-box">
+          <div class="debug-metric-label">VR / стерео:</div>
+          <div id="debug-vr-val" class="debug-metric-val">выкл</div>
+        </div>
+        <div class="debug-metric-box">
+          <div class="debug-metric-label">Удержание взгляда:</div>
+          <div id="debug-gaze-val" class="debug-metric-val">2000 мс</div>
         </div>
       </div>
     </div>
     <div class="debug-actions">
-      <button id="debug-reset-cam-btn" class="debug-action-btn">↺ Сброс камеры</button>
-      <button id="debug-test-vr-btn"   class="debug-action-btn">🕶️ Тест VR</button>
+      <button id="debug-reset-cam-btn" class="debug-action-btn" type="button">↺ Сброс камеры</button>
+      <button id="debug-test-vr-btn" class="debug-action-btn" type="button">🕶️ Тест VR</button>
+    </div>
+    <div class="debug-actions">
+      <button id="debug-tutorial-btn" class="debug-action-btn" type="button">🎓 Обучение</button>
+      <button id="debug-progress-btn" class="debug-action-btn" type="button">↺ Сброс прогресса</button>
     </div>
   </div>
 
+  <!-- Порядок важен: конфиг → ядро → интерфейс → сцена → VR → точка входа → роутер -->
   <script src="config.js"></script>
+  <script src="museum-core.js"></script>
+  <script src="museum-ui.js"></script>
+  <script src="museum-scene.js"></script>
+  <script src="museum-vr.js"></script>
+  <script src="museum-app.js"></script>
   <script src="main.js"></script>
 </body>
 </html>

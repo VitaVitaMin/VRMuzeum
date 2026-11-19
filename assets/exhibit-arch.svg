@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="450" viewBox="0 0 800 450">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#070B18"/>
+      <stop offset="1" stop-color="#111C34"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#93C5FD" stop-opacity="0.5"/>
+      <stop offset="1" stop-color="#38BDF8" stop-opacity="0.08"/>
+    </linearGradient>
+    <linearGradient id="floor" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1E293B"/>
+      <stop offset="1" stop-color="#060A12"/>
+    </linearGradient>
+    <linearGradient id="beam" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FBBF24" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#FBBF24" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="450" fill="url(#bg)"/>
+  <path d="M0 330 L800 330 L800 450 L0 450 Z" fill="url(#floor)"/>
+  <path d="M0 330 L400 240 L800 330" fill="none" stroke="#334155" stroke-width="2"/>
+  <g opacity="0.9">
+    <path d="M110 330 L110 120 L330 120 L330 330" fill="none" stroke="url(#glass)" stroke-width="6"/>
+    <path d="M160 330 L160 160 L280 160 L280 330" fill="none" stroke="#7DD3FC" stroke-width="2" opacity="0.4"/>
+    <path d="M470 330 L470 90 L700 90 L700 330" fill="none" stroke="url(#glass)" stroke-width="6"/>
+    <path d="M530 330 L530 150 L640 150 L640 330" fill="none" stroke="#7DD3FC" stroke-width="2" opacity="0.4"/>
+  </g>
+  <g opacity="0.8">
+    <rect x="360" y="96" width="80" height="120" rx="8" fill="#0B1220" stroke="#38BDF8" stroke-width="2"/>
+    <rect x="372" y="112" width="56" height="8" rx="4" fill="#38BDF8" opacity="0.8"/>
+    <rect x="372" y="130" width="40" height="6" rx="3" fill="#64748B"/>
+    <rect x="372" y="144" width="48" height="6" rx="3" fill="#64748B"/>
+    <rect x="372" y="158" width="32" height="6" rx="3" fill="#64748B"/>
+  </g>
+  <g fill="url(#beam)">
+    <polygon points="400,60 340,330 460,330"/>
+  </g>
+  <g fill="#FCD34D" opacity="0.9">
+    <circle cx="400" cy="60" r="4"/>
+  </g>
+  <g stroke="#38BDF8" stroke-width="1" opacity="0.25">
+    <path d="M0 330 H800"/>
+    <path d="M80 372 H720"/>
+    <path d="M160 414 H640"/>
+  </g>
+  <g fill="#94A3B8" opacity="0.5">
+    <rect x="40" y="300" width="40" height="30" rx="3"/>
+    <rect x="720" y="300" width="40" height="30" rx="3"/>
+  </g>
+</svg>

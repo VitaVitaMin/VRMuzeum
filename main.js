@@ -1,63 +1,87 @@
-// main.js — Главный маршрутизатор устройств (ПК / Мобильный)
+// main.js — определение устройства и запуск нужного режима музея
+// Поддерживает принудительный выбор режима через ?mode=pc или ?mode=mobile
+// (удобно для тестирования на одном устройстве).
 (function () {
   'use strict';
 
-  // Надежное определение мобильного устройства
+  var VALID_MODES = { pc: true, mobile: true };
+  var forcedMode = null;
+
+  try {
+    forcedMode = new URLSearchParams(window.location.search).get('mode');
+  } catch (e) {
+    var match = /[?&]mode=([^&]+)/.exec(window.location.search);
+    forcedMode = match ? decodeURIComponent(match[1]) : null;
+  }
+  forcedMode = forcedMode && VALID_MODES[forcedMode.toLowerCase()]
+    ? forcedMode.toLowerCase()
+    : null;
+
   function detectMobile() {
-    const ua = navigator.userAgent || navigator.vendor || window.opera;
-    const isMobileUA = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua);
-    const isTouchScreen = ('ontouchstart' in window || navigator.maxTouchPoints > 0) && window.innerWidth <= 1024;
+    var ua = navigator.userAgent || navigator.vendor || window.opera || '';
+    var isMobileUA = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua);
+    var isTouchScreen = ('ontouchstart' in window || navigator.maxTouchPoints > 0) &&
+      Math.min(window.innerWidth, window.innerHeight) <= 1024;
     return Boolean(isMobileUA || isTouchScreen);
   }
 
-  const isMobile = detectMobile();
-  window.IS_MOBILE = isMobile;
+  var mode = forcedMode || (detectMobile() ? 'mobile' : 'pc');
+  window.IS_MOBILE = mode === 'mobile';
 
-  // Обновляем классы и UI в соответствии с платформой
+  document.documentElement.dataset.museumMode = mode;
   document.body.classList.remove('is-mobile', 'is-pc');
-  document.body.classList.add(isMobile ? 'is-mobile' : 'is-pc');
+  document.body.classList.add(mode === 'mobile' ? 'is-mobile' : 'is-pc');
 
-  const modeBadge = document.getElementById('device-mode-badge');
-  if (modeBadge) {
-    modeBadge.textContent = isMobile ? '📱 Мобильный (Сенсорный свайп)' : '💻 ПК (Управление мышью)';
-  }
-
-  // Немедленная установка названия комнаты из CONFIG при старте страницы
-  const roomTitle = document.getElementById('room-title');
+  // Название стартового зала показываем сразу, не дожидаясь загрузки сцены
+  var roomTitle = document.getElementById('room-title');
   if (roomTitle && window.CONFIG && window.CONFIG.rooms) {
-    const startId = window.location.hash.replace('#', '') || window.CONFIG.startRoom || 'room1';
+    var startId = window.location.hash.replace('#', '') || window.CONFIG.startRoom || 'room1';
     if (window.CONFIG.rooms[startId]) {
       roomTitle.textContent = window.CONFIG.rooms[startId].name || 'Главный зал';
     }
   }
 
-  const vrBtn = document.getElementById('custom-vr-btn');
-  if (vrBtn) {
-    // Кнопка VR нужна исключительно на мобильных устройствах под очки Cardboard
-    vrBtn.style.display = isMobile ? 'inline-flex' : 'none';
+  var modeBadge = document.getElementById('device-mode-badge');
+  if (modeBadge) {
+    modeBadge.textContent = mode === 'mobile' ? '📱 Мобильный · свайп' : '🖥 ПК · мышь';
   }
 
-  const scriptToLoad = isMobile ? 'app-mobile.js' : 'app-pc.js';
-  console.log(`[Музей] Определено устройство: ${isMobile ? 'Мобильный' : 'ПК'}. Загрузка ${scriptToLoad}...`);
+  var vrBtn = document.getElementById('custom-vr-btn');
+  if (vrBtn) {
+    // Кнопка VR нужна на телефоне; на ПК VR доступен через Debug-панель
+    vrBtn.style.display = mode === 'mobile' ? 'inline-flex' : 'none';
+  }
 
-  // Загружаем нужный модуль скрипта
-  // Примечание: динамически вставленные теги <script> всегда загружаются
-  // асинхронно — отслеживаем завершение через onload/onerror.
-  const script = document.createElement('script');
+  // Страховка: если адаптер не загрузился, запускаем ядро напрямую
+  function bootFallback() {
+    if (window.MuseumApp && window.MuseumApp.init && !window.MuseumApp.State.initialized) {
+      window.MuseumApp.init(mode);
+    }
+  }
+
+  var scriptToLoad = mode === 'mobile' ? 'app-mobile.js' : 'app-pc.js';
+  console.log('[Музей] Режим:', mode, '| Загрузка', scriptToLoad);
+
+  var script = document.createElement('script');
   script.src = scriptToLoad;
-
+  script.async = false;
   script.onload = function () {
-    console.log(`[Музей] Модуль ${scriptToLoad} успешно загружен.`);
     if (typeof window.initMuseumTour === 'function') {
       window.initMuseumTour();
+    } else {
+      bootFallback();
     }
   };
-
   script.onerror = function () {
-    console.error(`[Музей] Ошибка при загрузке ${scriptToLoad}.`);
-    const roomTitle = document.getElementById('room-title');
-    if (roomTitle) roomTitle.textContent = 'Ошибка загрузки модуля музея';
+    console.error('[Музей] Не удалось загрузить', scriptToLoad, '— запускаем ядро напрямую.');
+    bootFallback();
   };
-
   document.head.appendChild(script);
+
+  // Если по какой-то причине ни onload, ни onerror не сработали
+  setTimeout(function () {
+    if (window.MuseumApp && window.MuseumApp.State && !window.MuseumApp.State.initialized) {
+      bootFallback();
+    }
+  }, 2500);
 })();
