@@ -21,21 +21,207 @@
     if (hintEl && hint) hintEl.textContent = hint;
   };
 
+  // Показать экран загрузки (плавный fade-in через CSS transition).
+  // При переходе между залами (opts.soft) фон полупрозрачный — сквозь него
+  // видно размытую 3D-сцену и точки на полу, пользователь не «ждёт просто так».
+  Scene.showLoading = function (pct, hint, opts) {
+    const ls = document.getElementById('loading-screen');
+    if (!ls) return;
+    if (ls.parentNode !== document.body) document.body.appendChild(ls);
+    ls.dataset.hidden = '0';
+    ls.classList.toggle('is-soft', !!(opts && opts.soft));
+    ls.classList.remove('hidden');
+    Scene.setLoading(pct, hint);
+  };
+
   Scene.hideLoading = function () {
     const ls = document.getElementById('loading-screen');
     if (!ls || ls.dataset.hidden === '1') return;
     ls.dataset.hidden = '1';
-    ls.classList.add('hidden');
+    ls.classList.add('hidden'); // CSS transition: плавный fade-out
+    ls.classList.remove('is-soft');
     document.body.classList.add('museum-ready');
-    setTimeout(function () { if (ls.parentNode) ls.parentNode.removeChild(ls); }, 700);
   };
 
   // ── Панорама ──────────────────────────────────────────────────────────────
-  Scene.setSky = function (room) {
-    if (!room || !State.skyEl) return;
-    State.skyEl.setAttribute('src', room.panorama);
-    State.skyEl.setAttribute('rotation', room.panoramaRotation || '0 -90 0');
-    State.skyEl.setAttribute('material', 'opacity', 1);
+  // Панорамы — в максимальном качестве (без сжатия, ограничим только
+  // сверхлимитом 8K). Сжимать в ImageCache мы только картинки экспонатов.
+  //
+  // Важно: opacity меняем напрямую у материала, а не через animation
+  // material.opacity — A-Frame при обновлении material сбрасывает вручную
+  // назначенную карту (map), и небо становилось белым.
+  if (!AFRAME.components['sky-fade']) {
+    AFRAME.registerComponent('sky-fade', {
+      schema: {
+        from: { type: 'number', default: 0 },
+        to: { type: 'number', default: 1 },
+        dur: { type: 'number', default: 700 }
+      },
+      init() {
+        this._start = M.now();
+        this._done = false;
+      },
+      tick() {
+        if (this._done) return;
+        const mesh = this.el.getObject3D('mesh');
+        if (mesh && mesh.material) {
+          const p = M.clamp((M.now() - this._start) / Math.max(60, this.data.dur), 0, 1);
+          const e = 1 - Math.pow(1 - p, 3);
+          mesh.material.transparent = true;
+          mesh.material.opacity = this.data.from + (this.data.to - this.data.from) * e;
+          if (p >= 1) {
+            this._done = true;
+            mesh.material.opacity = this.data.to;
+            this.el.removeAttribute('sky-fade');
+          }
+        }
+      }
+    });
+  }
+
+  Scene.setSky = function (room, opts) {
+    opts = opts || {};
+    if (!room || !State.skyEl) return Promise.resolve(false);
+    const skyEl = State.skyEl;
+    skyEl.setAttribute('rotation', room.panoramaRotation || '0 -90 0');
+    skyEl.removeAttribute('sky-fade');
+    skyEl.removeAttribute('animation__skyfade');
+    const currentMesh = skyEl.getObject3D('mesh');
+    if (currentMesh && currentMesh.material && opts.fade === false) {
+      currentMesh.material.transparent = true;
+      currentMesh.material.opacity = 0;
+    }
+
+    return M.image.panoramaTexture(room.panorama).then(function (texture) {
+      if (!texture) {
+        // Резервный путь: пусть A-Frame сам загрузит панораму
+        skyEl.setAttribute('src', room.panorama);
+        skyEl.setAttribute('material', { opacity: 1, color: '#FFFFFF' });
+        skyEl.setAttribute('visible', 'true');
+        return false;
+      }
+      try {
+        const mesh = skyEl.getObject3D('mesh');
+        if (mesh && mesh.material) {
+          mesh.material.map = texture;
+          mesh.material.color.set('#FFFFFF');
+          mesh.material.transparent = true;
+          mesh.material.opacity = 0;
+          mesh.material.needsUpdate = true;
+        } else {
+          skyEl.setAttribute('src', room.panorama);
+        }
+      } catch (e) {
+        skyEl.setAttribute('src', room.panorama);
+      }
+      skyEl.setAttribute('visible', 'true');
+      if (opts.fade !== false) {
+        skyEl.setAttribute('sky-fade', { from: 0, to: 1, dur: 700 });
+      }
+      return true;
+    });
+  };
+
+  // ── «Бесконечный» пол из точек на время загрузки зала ─────────────────────
+  let loadingSpace = null;
+  Scene.buildLoadingSpace = function () {
+    if (loadingSpace || !State.sceneEl) return loadingSpace;
+    loadingSpace = document.createElement('a-entity');
+    loadingSpace.id = 'loading-space';
+    loadingSpace.setAttribute('visible', 'false');
+
+    const base = document.createElement('a-plane');
+    base.setAttribute('width', '420');
+    base.setAttribute('height', '420');
+    base.setAttribute('rotation', '-90 0 0');
+    base.setAttribute('position', '0 -1.62 0');
+    base.setAttribute('material', 'shader: flat; color: #04070E; side: double; opacity: 1');
+    loadingSpace.appendChild(base);
+
+    const dots = document.createElement('a-plane');
+    dots.setAttribute('width', '420');
+    dots.setAttribute('height', '420');
+    dots.setAttribute('rotation', '-90 0 0');
+    dots.setAttribute('position', '0 -1.6 0');
+    dots.setAttribute('material', {
+      shader: 'flat',
+      src: M.tex.floorDots(),
+      transparent: true,
+      opacity: 0.9,
+      side: 'double',
+      repeat: '150 150'
+    });
+    loadingSpace.appendChild(dots);
+
+    // Мягкое свечение у горизонта, чтобы пол не выглядел обрезанным
+    const haze = document.createElement('a-ring');
+    haze.setAttribute('radius-inner', '0.01');
+    haze.setAttribute('radius-outer', '140');
+    haze.setAttribute('rotation', '-90 0 0');
+    haze.setAttribute('position', '0 -1.58 0');
+    haze.setAttribute('material', 'shader: flat; color: #0B2540; transparent: true; opacity: 0.35; side: double');
+    loadingSpace.appendChild(haze);
+
+    State.sceneEl.appendChild(loadingSpace);
+    return loadingSpace;
+  };
+
+  // Плавно растворяем «космический пол», когда панорама уже проявилась.
+  if (!AFRAME.components['loading-space-fade']) {
+    AFRAME.registerComponent('loading-space-fade', {
+      schema: { dur: { type: 'number', default: 450 } },
+      init() {
+        this._start = M.now();
+        this._items = [];
+        const collect = function (obj) {
+          if (!obj) return;
+          if (obj.material) {
+            this._items.push({
+              mat: obj.material,
+              opacity: typeof obj.material.opacity === 'number' ? obj.material.opacity : 1,
+              transparent: !!obj.material.transparent
+            });
+            obj.material.transparent = true;
+          }
+          (obj.children || []).forEach(collect, this);
+        };
+        collect.call(this, this.el.object3D);
+      },
+      tick() {
+        const p = M.clamp((M.now() - this._start) / Math.max(80, this.data.dur), 0, 1);
+        const e = p * p;
+        this._items.forEach(function (it) { it.mat.opacity = it.opacity * (1 - e); });
+        if (p >= 1) {
+          this.el.setAttribute('visible', 'false');
+          this.el.removeAttribute('loading-space-fade');
+        }
+      },
+      remove() {
+        (this._items || []).forEach(function (it) {
+          it.mat.opacity = it.opacity;
+          it.mat.transparent = it.transparent;
+          it.mat.needsUpdate = true;
+        });
+      }
+    });
+  }
+
+  Scene.showLoadingSpace = function (on) {
+    if (on) {
+      Scene.buildLoadingSpace();
+      if (loadingSpace) {
+        loadingSpace.removeAttribute('loading-space-fade');
+        loadingSpace.setAttribute('visible', 'true');
+      }
+    } else if (loadingSpace) {
+      loadingSpace.setAttribute('visible', 'true');
+      loadingSpace.setAttribute('loading-space-fade', { dur: 450 });
+    }
+  };
+
+  // ── Размытие перехода в стиле Google Maps ────────────────────────────────
+  Scene.setBlur = function (on) {
+    document.body.classList.toggle('scene-transitioning', Boolean(on));
   };
 
   // ── Затемнение переходов ─────────────────────────────────────────────────
@@ -196,7 +382,8 @@
   };
 
   // ── Рендер зала ───────────────────────────────────────────────────────────
-  Scene.renderRoom = function (roomId) {
+  Scene.renderRoom = function (roomId, opts) {
+    opts = opts || {};
     const room = window.CONFIG && CONFIG.rooms && CONFIG.rooms[roomId];
     if (!room) {
       console.warn('[Музей] Зал не найден:', roomId);
@@ -209,6 +396,9 @@
     State.room = room;
     State.progress.rooms[roomId] = true;
     M.storage.saveProgress(State.progress);
+    try {
+      window.dispatchEvent(new CustomEvent('museum-room-changed', { detail: { roomId: roomId } }));
+    } catch (e) { /* ignore */ }
 
     try { window.history.replaceState(null, null, '#' + roomId); } catch (e) { /* ignore */ }
 
@@ -226,12 +416,20 @@
     if (subEl) subEl.textContent = room.subtitle || 'Экспозиция музея';
     document.title = (room.name || 'Зал музея') + ' — ' + ((window.CONFIG.meta && CONFIG.meta.title) || 'Виртуальный Музей 360');
 
+    const markers = [];
     (room.links || []).forEach(function (link, i) {
-      Scene.createMarker('link', link, roomId, i);
+      markers.push(Scene.createMarker('link', link, roomId, i));
     });
     (room.exhibits || []).forEach(function (exhibit, i) {
-      Scene.createMarker('exhibit', exhibit, roomId, i);
+      markers.push(Scene.createMarker('exhibit', exhibit, roomId, i));
     });
+
+    // До окончания загрузки все элементы скрыты — потом покажем сверху вниз.
+    markers.forEach(function (wrap) {
+      wrap._reveal = 0;
+      if (wrap.object3D) wrap.object3D.visible = false;
+    });
+    State.markers = markers;
 
     M.UI.updateProgress();
     M.UI.buildRoomsPanel();
@@ -243,14 +441,98 @@
     const dbSel = document.getElementById('debug-room-select');
     if (dbSel && dbSel.value !== roomId) dbSel.value = roomId;
 
-    Scene.hideLoading();
+    if (!opts.silent) Scene.revealMarkers();
     return true;
   };
 
+  // Плавное появление всех маркеров сверху вниз
+  // Y-координата для сортировки: сразу после renderRoom A-Frame ещё не
+  // применил position к object3D (там 0,0,0), поэтому берём значение из
+  // атрибута position, которое доступно синхронно.
+  function markerY(wrap) {
+    if (!wrap) return 0;
+    const attr = wrap.getAttribute && wrap.getAttribute('position');
+    if (attr && isFinite(attr.y)) return attr.y;
+    if (wrap.components && wrap.components.position && wrap.components.position.data) {
+      return wrap.components.position.data.y || 0;
+    }
+    return wrap.object3D ? (wrap.object3D.position.y || 0) : 0;
+  }
+
+  Scene.revealMarkers = function () {
+    const markers = State.markers || [];
+    if (!markers.length) return;
+    const ordered = markers.slice().sort(function (a, b) {
+      return markerY(b) - markerY(a);
+    });
+    const step = Math.min(68, 820 / Math.max(1, ordered.length));
+    ordered.forEach(function (wrap, i) {
+      if (!wrap.object3D) return;
+      wrap._reveal = 0;
+      wrap.object3D.visible = false;
+      wrap.setAttribute('marker-reveal', {
+        delay: Math.round(60 + i * step),
+        duration: 420
+      });
+    });
+  };
+
+  // Полная загрузка зала: точки на полу → предзагрузка → плавный показ.
+  Scene._loadToken = 0;
+  Scene.enterRoom = async function (roomId, opts) {
+    opts = opts || {};
+    const room = window.CONFIG && CONFIG.rooms && CONFIG.rooms[roomId];
+    if (!room) return false;
+    const myToken = ++Scene._loadToken;
+
+    State.loading = true;
+    M.image.cancelPreload();
+    if (State.cardOpen) M.UI.closeExhibit();
+
+    const linksContainer = document.getElementById('links-container');
+    const exhibitsContainer = document.getElementById('exhibits-container');
+    if (linksContainer) linksContainer.setAttribute('visible', 'false');
+    if (exhibitsContainer) exhibitsContainer.setAttribute('visible', 'false');
+    if (State.skyEl) State.skyEl.setAttribute('visible', 'false');
+    Scene.showLoadingSpace(true);
+    Scene.setBlur(false);
+
+    const p0 = opts.progressStart != null ? opts.progressStart : 45;
+    const p1 = opts.progressEnd != null ? opts.progressEnd : 96;
+    Scene.showLoading(p0, 'Загрузка зала «' + (room.name || roomId) + '»', { soft: !!opts.transition });
+
+    await M.image.preloadRoom(room, function (fraction) {
+      Scene.setLoading(
+        p0 + (p1 - p0) * fraction,
+        'Загрузка экспонатов: ' + Math.round(fraction * 100) + '%'
+      );
+    });
+    if (myToken !== Scene._loadToken) return false;
+
+    Scene.setLoading(p1, 'Готовим 3D-сцену');
+    await Scene.setSky(room, { fade: false });
+    if (myToken !== Scene._loadToken) return false;
+
+    Scene.renderRoom(roomId, { silent: true });
+
+    if (State.skyEl) {
+      State.skyEl.setAttribute('visible', 'true');
+      State.skyEl.setAttribute('sky-fade', { from: 0, to: 1, dur: 700 });
+    }
+
+    Scene.showLoadingSpace(false);
+    State.loading = false;
+
+    if (!opts.silentReveal) Scene.revealMarkers();
+    return true;
+  };
+
+
   // ── Переход между залами ─────────────────────────────────────────────────
-  Scene.goToRoom = async function (targetId, linkPos) {
-    if (State.transitioning) return false;
-    if (!targetId || targetId === State.roomId) return false;
+  Scene.goToRoom = async function (targetId, linkPos, force) {
+    if (!force && State.transitioning) return false;
+    if (!targetId) return false;
+    if (targetId === State.roomId && !force) return false;
     const next = window.CONFIG && CONFIG.rooms && CONFIG.rooms[targetId];
     if (!next) {
       if (M.UI) M.UI.toast('Зал «' + targetId + '» не найден в config.js', 'error');
@@ -258,22 +540,32 @@
     }
 
     State.transitioning = true;
+    State.loading = true;
     const token = ++State.transitionToken;
 
     if (State.cardOpen) M.UI.closeExhibit();
     M.sfx.play('open');
+    Scene.setBlur(true);
+    Scene.showLoading(28, 'Переход в зал «' + (next.name || targetId) + '»', { soft: true });
+    if (State.isVRMode) await Scene.fadeTo(1, 220);
+    await delay(300);
+    if (token !== State.transitionToken) return false;
 
-    await Scene.fadeTo(1, 240);
-    if (token !== State.transitionToken) { State.transitioning = false; return false; }
+    const ok = await Scene.enterRoom(targetId, { transition: true });
+    if (token !== State.transitionToken) return false;
+    if (!ok) {
+      Scene.setBlur(false);
+      if (State.isVRMode) await Scene.fadeTo(0, 320);
+      Scene.hideLoading();
+      State.loading = false;
+      State.transitioning = false;
+      return false;
+    }
 
-    await M.image.load(next.panorama, 7000);
-    if (token !== State.transitionToken) { State.transitioning = false; return false; }
-
-    Scene.setSky(next);
-    Scene.renderRoom(targetId);
-
-    await delay(70);
-    await Scene.fadeTo(0, 380);
+    if (State.isVRMode) await Scene.fadeTo(0, 380);
+    Scene.setBlur(false);
+    Scene.hideLoading();
+    State.loading = false;
     State.transitioning = false;
 
     if (M.VR && M.VR.showGuideIfNeeded) M.VR.showGuideIfNeeded();
@@ -281,20 +573,32 @@
     return true;
   };
 
+  // Принудительный переход (админка): сбрасывает зависшие переходы.
+  Scene.forceRoom = function (roomId) {
+    if (!roomId || !window.CONFIG || !CONFIG.rooms[roomId]) return Promise.resolve(false);
+    if (roomId === State.roomId && !State.transitioning) {
+      Scene.renderRoom(roomId);
+      return Promise.resolve(true);
+    }
+    State.transitionToken++;
+    State.transitioning = false;
+    State.loading = false;
+    return Scene.goToRoom(roomId, null, true);
+  };
+
   // ── Предзагрузка ──────────────────────────────────────────────────────────
+  // Только панорамы соседних залов: картинки экспонатов не тянем заранее,
+  // иначе в памяти снова окажутся сотни мегабайт.
   Scene.preloadNeighbors = function (roomId) {
     const room = window.CONFIG && CONFIG.rooms && CONFIG.rooms[roomId];
     if (!room) return;
     const urls = [];
     (room.links || []).forEach(function (link) {
       const target = window.CONFIG.rooms[link.target];
-      if (target && target.panorama) urls.push(target.panorama);
-    });
-    (room.exhibits || []).forEach(function (ex) {
-      if (ex.image) urls.push(ex.image);
+      if (target && target.panorama && target.panorama !== room.panorama) urls.push(target.panorama);
     });
     urls.forEach(function (url, i) {
-      setTimeout(function () { M.image.load(url, 8000); }, 700 + i * 450);
+      setTimeout(function () { M.image.panoramaTexture(url); }, 1500 + i * 1400);
     });
   };
 
@@ -314,7 +618,7 @@
     }
 
     function pick(clientX, clientY) {
-      if (State.isVRMode || !State.camera || !canvas) return;
+      if (State.loading || State.isVRMode || !State.camera || !canvas) return;
       const rect = canvas.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
       const ndc = new THREE.Vector2(
@@ -325,7 +629,8 @@
       raycaster.setFromCamera(ndc, State.camera);
       const roots = [];
       const map = new Map();
-      $$('.clickable').forEach(function (el) {
+      const scope = State.cardOpen ? document.getElementById('exhibit-card3d') : document;
+      $$('.clickable', scope || document).forEach(function (el) {
         if (el.object3D && visibleInScene(el.object3D)) {
           roots.push(el.object3D);
           map.set(el.object3D, el);
@@ -398,7 +703,7 @@
     const sceneEl = State.sceneEl;
     if (!sceneEl || !sceneEl.renderer) return;
     try {
-      const maxDpr = State.mode === 'mobile' ? 2 : 2.25;
+      const maxDpr = State.mode === 'mobile' ? 1.6 : 1.8;
       sceneEl.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
       sceneEl.renderer.sortObjects = true;
     } catch (e) { /* ignore */ }
@@ -557,7 +862,7 @@
       // A-Frame сам меняет размер канваса; здесь только переустанавливаем DPR
       if (State.sceneEl && State.sceneEl.renderer && !State.stereo && !State.xr) {
         try {
-          const maxDpr = State.mode === 'mobile' ? 2 : 2.25;
+          const maxDpr = State.mode === 'mobile' ? 1.6 : 1.8;
           State.sceneEl.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
         } catch (e) { /* ignore */ }
       }
@@ -609,26 +914,30 @@
     Scene.setupEvents();
 
     Scene.setLoading(28, 'Инициализация 3D-сцены');
+    Scene.buildLoadingSpace();
     const startId = startRoomId();
     const room = window.CONFIG.rooms[startId];
 
-    Scene.setLoading(52, 'Загрузка панорамы «' + (room.name || startId) + '»');
-    await M.image.load(room.panorama, 9000);
-
-    Scene.setLoading(76, 'Расставляем экспонаты');
-    Scene.setSky(room);
-    Scene.renderRoom(startId);
+    Scene.setLoading(34, 'Загрузка зала «' + (room.name || startId) + '»');
+    await Scene.enterRoom(startId, {
+      progressStart: 36,
+      progressEnd: 96,
+      silentReveal: true
+    });
 
     Scene.setLoading(100, 'Готово');
     setTimeout(Scene.hideLoading, 220);
+    // Показ элементов начинаем, когда загрузочный экран уже растворяется.
+    setTimeout(function () { Scene.revealMarkers(); }, 480);
 
-    if (!State.tutorialSeen) {
+    const tutMode = (State.settings && State.settings.tutorialMode) === 'always' ? 'always' : 'first';
+    if (tutMode === 'always' || !State.tutorialNormalSeen) {
       setTimeout(function () {
         if (!State.isVRMode) M.UI.openTutorial(false);
-      }, 950);
+      }, 1200);
     }
 
-    setTimeout(function () { Scene.preloadNeighbors(startId); }, 1600);
+    setTimeout(function () { Scene.preloadNeighbors(startId); }, 2600);
     console.log('[Музей] Готово. Режим:', State.mode, '| Зал:', startId);
   };
 })();

@@ -15,7 +15,7 @@
   let xrSupport = null;
   let bindingDone = false;
   let cardToken = 0;
-  let enterWithoutSensors = false;
+  let cardTexture = null;
 
   function delay(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
@@ -83,6 +83,17 @@
       duration: State.settings.gaze, color: '#EF4444', size: 0.14
     });
     M.bindActivate(exitCircle, function () { VR.exit(); });
+    // Тот же отклик, что и у кнопок карточки
+    exitCircle.addEventListener('mouseenter', function () {
+      exitCircle.setAttribute('animation__hov', {
+        property: 'scale', from: '1 1 1', to: '1.22 1.22 1.22', dur: 110, easing: 'easeOutQuad'
+      });
+    });
+    exitCircle.addEventListener('mouseleave', function () {
+      exitCircle.setAttribute('animation__hov', {
+        property: 'scale', from: '1.22 1.22 1.22', to: '1 1 1', dur: 150, easing: 'easeOutQuad'
+      });
+    });
     const exitLabel = document.createElement('a-image');
     exitLabel.setAttribute('src', M.tex.label('Выход', 'neutral'));
     exitLabel.setAttribute('width', '0.36');
@@ -103,25 +114,69 @@
     guidePlane.setAttribute('height', '1.11');
     guidePlane.setAttribute('material', hudPlaneMaterial({ src: '' }));
     guide.appendChild(guidePlane);
-    const guideBtn = document.createElement('a-plane');
-    guideBtn.classList.add('clickable');
-    guideBtn.setAttribute('width', '0.56');
-    guideBtn.setAttribute('height', '0.14');
-    guideBtn.setAttribute('position', '0 -0.42 0.03');
-    guideBtn.setAttribute('material', hudPlaneMaterial({ opacity: 0 }));
-    guideBtn.setAttribute('gaze-interactable', {
-      duration: State.settings.gaze, color: '#22C55E', size: 0.19
+    const guideBtnNext = document.createElement('a-plane');
+    guideBtnNext.classList.add('clickable');
+    guideBtnNext.setAttribute('width', '0.78');
+    guideBtnNext.setAttribute('height', '0.17');
+    guideBtnNext.setAttribute('position', '0 -0.4 0.03');
+    guideBtnNext.setAttribute('material', hudPlaneMaterial({ opacity: 0 }));
+    guideBtnNext.setAttribute('gaze-interactable', {
+      duration: State.settings.gaze, color: '#38BDF8', size: 0.24
     });
-    M.bindActivate(guideBtn, function () { VR.hideGuide(); });
-    guide.appendChild(guideBtn);
+    guideBtnNext.setAttribute('visible', 'false');
+    guideBtnNext.addEventListener('mouseenter', function () {
+      guideBtnNext.setAttribute('animation__hov', {
+        property: 'scale', from: '1 1 1', to: '1.06 1.06 1.06', dur: 110, easing: 'easeOutQuad'
+      });
+    });
+    guideBtnNext.addEventListener('mouseleave', function () {
+      guideBtnNext.setAttribute('animation__hov', {
+        property: 'scale', from: '1.06 1.06 1.06', to: '1 1 1', dur: 150, easing: 'easeOutQuad'
+      });
+    });
+    M.bindActivate(guideBtnNext, VR.vrTutorialNext);
+    guide.appendChild(guideBtnNext);
+
+    // «Пропустить обучение» — небольшой ✕ в правом верхнем углу панели
+    const guideBtnSkip = document.createElement('a-circle');
+    guideBtnSkip.classList.add('clickable');
+    guideBtnSkip.setAttribute('radius', '0.045');
+    guideBtnSkip.setAttribute('position', '0.615 0.46 0.03');
+    guideBtnSkip.setAttribute('material', hudPlaneMaterial({ src: M.tex.icon('close'), opacity: 0.9 }));
+    guideBtnSkip.setAttribute('gaze-interactable', {
+      duration: State.settings.gaze, color: '#EF4444', size: 0.17
+    });
+    guideBtnSkip.setAttribute('visible', 'false');
+    guideBtnSkip.addEventListener('mouseenter', function () {
+      guideBtnSkip.setAttribute('animation__hov', {
+        property: 'scale', from: '1 1 1', to: '1.22 1.22 1.22', dur: 110, easing: 'easeOutQuad'
+      });
+    });
+    guideBtnSkip.addEventListener('mouseleave', function () {
+      guideBtnSkip.setAttribute('animation__hov', {
+        property: 'scale', from: '1.22 1.22 1.22', to: '1 1 1', dur: 150, easing: 'easeOutQuad'
+      });
+    });
+    M.bindActivate(guideBtnSkip, VR.skipVRTutorial);
+    guide.appendChild(guideBtnSkip);
     hud.appendChild(guide);
     setRenderOrder(guide, 30);
 
-    // Контейнер 3D-карточки экспоната
-    const card = document.createElement('a-entity');
-    card.setAttribute('position', '0 0 -1.75');
+    // Контейнер 3D-карточки: живёт в МИРОВОМ пространстве (корень сцены),
+    // появляется рядом с маркером экспоната, а не приклеена к камере.
+    let card = document.getElementById('exhibit-card3d');
+    if (!card) {
+      card = document.createElement('a-entity');
+      card.id = 'exhibit-card3d';
+      // В корень сцены — мировое пространство, не камера
+      (State.sceneEl && State.sceneEl.appendChild) ? State.sceneEl.appendChild(card) : hud.appendChild(card);
+    } else if (card.parentNode !== State.sceneEl && State.sceneEl && State.sceneEl.appendChild) {
+      // Карточка могла остаться внутри камеры — выносим в мир
+      State.sceneEl.appendChild(card);
+    }
+    if (card.innerHTML !== '') card.innerHTML = '';
+    card.setAttribute('billboard', '');
     card.setAttribute('visible', 'false');
-    hud.appendChild(card);
     setRenderOrder(card, 20);
 
     HUD.reticle = reticle;
@@ -129,7 +184,8 @@
     HUD.exit = exit;
     HUD.guide = guide;
     HUD.guidePlane = guidePlane;
-    HUD.guideBtn = guideBtn;
+    HUD.guideBtnNext = guideBtnNext;
+    HUD.guideBtnSkip = guideBtnSkip;
     HUD.card = card;
 
     hud.dataset.built = '1';
@@ -160,10 +216,6 @@
       'Осмотрено ' + p.visited + ' из ' + p.total + ' экспонатов'
     );
     HUD.info.setAttribute('material', 'src', texture);
-
-    if (HUD.guidePlane && State.settings) {
-      HUD.guidePlane.setAttribute('material', 'src', M.tex.guide(State.settings.gaze));
-    }
   };
 
   function applyGazeToHudButtons() {
@@ -180,33 +232,147 @@
   VR.showHUD = function (visible) {
     if (!State.hudEl) return;
     State.hudEl.setAttribute('visible', visible ? 'true' : 'false');
+    // Элементы, закреплённые в мире (режим VR), переключаем отдельно
+    worldHudEls().forEach(function (el) {
+      if (el.__worldFixed) el.setAttribute('visible', visible ? 'true' : 'false');
+    });
     if (visible) {
       VR.updateHUD();
       applyGazeToHudButtons();
     }
   };
 
-  // ── Подсказка ────────────────────────────────────────────────────────────
+  // ── HUD в мировом пространстве (VR) ───────────────────────────────────────
+  // В VR все элементы интерфейса (плашка зала, кнопка выхода, подсказка,
+  // карточки) стоят в пространстве и НЕ следуют за взглядом — так и
+  // должно быть в VR: взгляд нужен для осмотра зала. Закреплён за
+  // взглядом остаётся только прицел. При входе в VR элементы переносятся
+  // из камеры в корень сцены (перед пользователем, чуть ниже уровня глаз),
+  // при выходе — обратно к камере.
+  function worldHudEls() {
+    return [HUD.info, HUD.exit, HUD.guide];
+  }
+
+  VR.fixHudInWorld = function () {
+    if (!State.camera || !State.sceneEl) return;
+    var cam = State.camera;
+    var cp = new THREE.Vector3();
+    cam.getWorldPosition(cp);
+    var q = new THREE.Quaternion();
+    if (cam.getWorldQuaternion) cam.getWorldQuaternion(q);
+    var fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
+    fwd.y = 0;
+    if (fwd.lengthSq() < 0.5) fwd.set(0, 0, -1);
+    fwd.normalize();
+    var right = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+    right.y = 0;
+    if (right.lengthSq() < 0.5) right.set(0, 0, 1);
+    right.normalize();
+
+    var root = (State.sceneEl && State.sceneEl.appendChild) ? State.sceneEl : null;
+    if (!root) return;
+    var places = [
+      { el: HUD.info,  pos: cp.clone().add(fwd.clone().multiplyScalar(1.5)),  y: cp.y - 0.44 },
+      { el: HUD.exit,  pos: cp.clone().add(fwd.clone().multiplyScalar(1.35)).add(right.clone().multiplyScalar(0.64)), y: cp.y - 0.4 },
+      { el: HUD.guide, pos: cp.clone().add(fwd.clone().multiplyScalar(1.55)), y: cp.y }
+    ];
+    places.forEach(function (p) {
+      var el = p.el;
+      if (!el || el.__worldFixed) return;
+      var cur = el.getAttribute('position');
+      el.__vrHome = {
+        pos: cur ? cur.clone() : new THREE.Vector3(0, 0, 0),
+        parent: el.parentNode
+      };
+      p.pos.y = p.y;
+      el.parentNode.removeChild(el);
+      root.appendChild(el);
+      el.setAttribute('position', p.pos);
+      // Смотрит на пользователя, но не следует за поворотами его головы
+      el.setAttribute('billboard', '');
+      el.__worldFixed = true;
+    });
+  };
+
+  VR.restoreHudToCamera = function () {
+    worldHudEls().forEach(function (el) {
+      if (!el || !el.__worldFixed) return;
+      var home = el.__vrHome || { pos: new THREE.Vector3(0, 0, 0), parent: State.hudEl };
+      if (home.parent && home.parent.appendChild) {
+        home.parent.appendChild(el);
+      } else if (State.hudEl && State.hudEl.appendChild) {
+        State.hudEl.appendChild(el);
+      }
+      el.removeAttribute('billboard');
+      el.setAttribute('position', home.pos);
+      delete el.__worldFixed;
+      delete el.__vrHome;
+    });
+  };
+
+  // ── VR-обучение (по страницам, в мировом пространстве) ─────────────────
+  let vrTutorialPage = 0;
+  const VR_TUTORIAL_PAGES = 3;
+
+  function renderVRTutorialPage() {
+    if (!HUD.guide || !HUD.guidePlane) return;
+    HUD.guidePlane.setAttribute('material', 'src', M.tex.vrTutorial(vrTutorialPage, State.settings.gaze));
+    HUD.guide.setAttribute('visible', 'true');
+    // Кнопки навигации поверх панели (закреплены за ней, а не за взглядом)
+    if (HUD.guideBtnNext) HUD.guideBtnNext.setAttribute('visible', 'true');
+    if (HUD.guideBtnSkip) HUD.guideBtnSkip.setAttribute('visible', 'true');
+    // Пока открыто обучение, нижнюю плашку и кнопку выхода прячем
+    if (HUD.info) HUD.info.setAttribute('visible', 'false');
+    if (HUD.exit) HUD.exit.setAttribute('visible', 'false');
+  }
+
+  VR.vrTutorialNext = function () {
+    if (!State.isVRMode) return;
+    if (vrTutorialPage < VR_TUTORIAL_PAGES - 1) {
+      vrTutorialPage++;
+      renderVRTutorialPage();
+      M.sfx.play('tap');
+    } else {
+      VR.finishVRTutorial(true);
+    }
+  };
+
+  VR.skipVRTutorial = function () {
+    VR.finishVRTutorial(true);
+  };
+
+  VR.finishVRTutorial = function (markSeen) {
+    if (markSeen) {
+      State.tutorialVrSeen = true;
+      M.storage.setTutorialVrSeen(true);
+    }
+    VR.hideGuide();
+    M.sfx.play('close');
+  };
+
+  // Показывает VR-обучение при входе в VR, если режим «всегда» или VR ещё
+  // не проходило обучение. Сессионный флаг vrGuideShown: внутри VR-сессии
+  // (переходы между залами) обучение не показывается повторно.
   VR.showGuideIfNeeded = function () {
     if (!State.isVRMode || State.vrGuideShown || State.cardOpen) return;
-    VR.showGuide();
+    const always = State.settings && State.settings.tutorialMode === 'always';
+    if (!always && State.tutorialVrSeen) return;
+    State.vrGuideShown = true;
+    vrTutorialPage = 0;
+    renderVRTutorialPage();
   };
 
   VR.showGuide = function () {
-    if (!HUD.guide) return;
-    State.vrGuideShown = true;
-    HUD.guidePlane.setAttribute('material', 'src', M.tex.guide(State.settings.gaze));
-    HUD.guide.setAttribute('visible', 'true');
-    // Пока открыта инструкция, не показываем нижнюю плашку и кнопку выхода
-    if (HUD.info) HUD.info.setAttribute('visible', 'false');
-    if (HUD.exit) HUD.exit.setAttribute('visible', 'false');
-    clearTimeout(guideHideTimer);
-    guideHideTimer = setTimeout(function () { VR.hideGuide(); }, 22000);
+    vrTutorialPage = 0;
+    renderVRTutorialPage();
   };
 
   VR.hideGuide = function () {
     clearTimeout(guideHideTimer);
+    vrTutorialPage = 0;
     if (HUD.guide) HUD.guide.setAttribute('visible', 'false');
+    if (HUD.guideBtnNext) HUD.guideBtnNext.setAttribute('visible', 'false');
+    if (HUD.guideBtnSkip) HUD.guideBtnSkip.setAttribute('visible', 'false');
     if (!State.cardOpen) {
       if (HUD.info) HUD.info.setAttribute('visible', 'true');
       if (HUD.exit) HUD.exit.setAttribute('visible', 'true');
@@ -214,25 +380,62 @@
   };
 
   // ── 3D-карточка ──────────────────────────────────────────────────────────
-  function cardButton(kind, x, y, onClick) {
+  // Одна кнопка (закрытие) + видимый отклик наведение/нажатие — простая
+  // и удобная для взгляда в VR.
+  function cardButton(kind, x, y, onClick, radius) {
+    const r = radius || 0.07;
     const btn = document.createElement('a-circle');
     btn.classList.add('clickable');
-    btn.setAttribute('radius', '0.046');
-    btn.setAttribute('position', x + ' ' + y + ' 0.035');
-    btn.setAttribute('material', hudPlaneMaterial({ src: M.tex.icon(kind) }));
+    btn.setAttribute('radius', r.toFixed(3));
+    btn.setAttribute('position', x.toFixed(3) + ' ' + y.toFixed(3) + ' 0.045');
+    btn.setAttribute('material', hudPlaneMaterial({ src: M.tex.icon(kind), opacity: 0.95 }));
+    // Кольцо взгляда чуть крупнее кнопки — легче «поймать» взглядом
     btn.setAttribute('gaze-interactable', {
       duration: State.settings.gaze,
       color: kind === 'close' ? '#EF4444' : '#38BDF8',
-      size: 0.14
+      size: (r * 3.6).toFixed(3)
     });
-    M.bindActivate(btn, onClick);
+    // Визуальный отклик: наведение (в т.ч. взглядом) — кнопка увеличивается
+    btn.addEventListener('mouseenter', function () {
+      btn.setAttribute('animation__hov', {
+        property: 'scale', from: '1 1 1', to: '1.22 1.22 1.22', dur: 110, easing: 'easeOutQuad'
+      });
+    });
+    btn.addEventListener('mouseleave', function () {
+      btn.setAttribute('animation__hov', {
+        property: 'scale', from: '1.22 1.22 1.22', to: '1 1 1', dur: 150, easing: 'easeOutQuad'
+      });
+    });
+    M.bindActivate(btn, function () {
+      // Отклик на нажатие
+      btn.setAttribute('animation__pop', {
+        property: 'scale', from: '0.82 0.82 0.82', to: '1 1 1', dur: 180, easing: 'easeOutBack'
+      });
+      onClick();
+    });
     setRenderOrder(btn, 26);
     return btn;
   }
 
+  // Полностью убираем карточку и освобождаем только её текстуру
+  // (иконки кнопок — общие и остаются в кэше).
+  function releaseCard() {
+    cardToken++;
+    if (HUD.card) {
+      HUD.card.setAttribute('visible', 'false');
+      HUD.card.innerHTML = '';
+    }
+    if (cardTexture) {
+      try { cardTexture.dispose(); } catch (e) { /* ignore */ }
+      cardTexture = null;
+    }
+  }
+
   VR.openCard = async function (exhibit, index, total) {
-    if (!State.isVRMode || !HUD.card) return;
-    const token = ++cardToken;
+    if (!HUD.card) return;
+    // Если открыта другая карточка — сразу закрываем её.
+    releaseCard();
+    const token = cardToken;
     State.cardOpen = true;
     State.cardExhibitId = exhibit.id;
     State.cardIndex = index;
@@ -247,47 +450,122 @@
     if (eC) eC.setAttribute('visible', 'false');
     if (lC) lC.setAttribute('visible', 'false');
 
-    // Старую карточку убираем сразу, чтобы не показывать чужой экспонат
-    HUD.card.setAttribute('visible', 'false');
-    M.tex.disposeTree(HUD.card);
-    HUD.card.innerHTML = '';
-
-    // Ждём картинку, чтобы карточка сразу была красивой
+    // Картинка уже уменьшена и лежит в кэше после предзагрузки зала.
     let image = exhibit.image ? M.image.get(exhibit.image) : null;
     if (exhibit.image && !image) {
-      image = await M.image.load(exhibit.image, 2000);
+      image = await M.image.load(exhibit.image, 4000);
     }
-    if (token !== cardToken || !State.cardOpen || State.cardExhibitId !== exhibit.id || !State.isVRMode) return;
+    if (token !== cardToken || !State.cardOpen || State.cardExhibitId !== exhibit.id) return;
 
-    const src = M.tex.card(exhibit, image, index, total);
+    const aspect = Math.max(0.42, window.innerWidth / Math.max(1, window.innerHeight));
+    const portrait = aspect < 0.8;
+    const canvas = M.tex.cardCanvas(exhibit, image, index, total, portrait);
+    let texture = null;
+    try {
+      texture = new THREE.CanvasTexture(canvas);
+      if (THREE.SRGBColorSpace) texture.colorSpace = THREE.SRGBColorSpace;
+      texture.minFilter = THREE.LinearFilter;
+      texture.magFilter = THREE.LinearFilter;
+      texture.generateMipmaps = false;
+      texture.needsUpdate = true;
+    } catch (e) { texture = null; }
+    cardTexture = texture;
+
+    // ── Позиция: в мировом пространстве, рядом с маркером экспоната, ──
+    // а не приклеена к камере. Карточка всегда смотрит на камеру (billboard).
+    const cam = State.camera;
+    const fov = (cam && cam.fov) || 80;
+    const camPos = new THREE.Vector3();
+    cam.getWorldPosition(camPos);
+
+    let anchor = null;
+    const markerWraps = document.querySelectorAll('#exhibits-container [data-marker-id="' + exhibit.id + '"]');
+    for (let i = 0; i < markerWraps.length && !anchor; i++) {
+      const attr = markerWraps[i].getAttribute('position');
+      if (attr && isFinite(attr.x) && isFinite(attr.y) && isFinite(attr.z)) {
+        anchor = new THREE.Vector3(attr.x, attr.y, attr.z);
+      }
+    }
+    if (!anchor) {
+      // Маркер ещё не отрисован — ставим перед камерой
+      const fwd = new THREE.Vector3(0, 0, -1);
+      if (cam.quaternion) fwd.applyQuaternion(cam.quaternion);
+      anchor = camPos.clone().add(fwd.multiplyScalar(3.2));
+    }
+
+    // Карточка между маркером и камерой (не закрывает маркер полностью)
+    const toCam = camPos.clone().sub(anchor);
+    let cardPos;
+    if (toCam.lengthSq() < 0.02) {
+      // Маркер и камера в одной точке — ставим перед камерой
+      const fwd = new THREE.Vector3(0, 0, -1);
+      if (cam.quaternion) fwd.applyQuaternion(cam.quaternion);
+      cardPos = camPos.clone().add(fwd.multiplyScalar(2.2));
+      cardPos.y = camPos.y - 0.3;
+    } else {
+      const camDist = toCam.length();
+      const shift = Math.min(1.6, Math.max(0.7, camDist * 0.55));
+      cardPos = anchor.clone().add(toCam.clone().normalize().multiplyScalar(shift));
+      cardPos.y = Math.max(anchor.y + 0.32, -0.95);
+    }
+
+    // Размер в мире: читаемый с текущего расстояния до карточки
+    const cd = cardPos.distanceTo(camPos);
+    const viewH = 2 * cd * Math.tan(THREE.MathUtils.degToRad(fov) / 2);
+    const viewW = viewH * aspect;
+    const cardW = Math.min(2.3, Math.max(0.85, viewW * (portrait ? 0.96 : 0.82)));
+    const cardH = cardW * canvas.height / canvas.width;
+
+    HUD.card.setAttribute('position',
+      cardPos.x.toFixed(2) + ' ' + cardPos.y.toFixed(2) + ' ' + cardPos.z.toFixed(2));
 
     const plane = document.createElement('a-plane');
-    plane.setAttribute('width', '1.72');
-    plane.setAttribute('height', '1.3');
-    plane.setAttribute('material', hudPlaneMaterial({ src: src, opacity: 1 }));
-    HUD.card.appendChild(plane);
+    plane.setAttribute('width', cardW.toFixed(3));
+    plane.setAttribute('height', cardH.toFixed(3));
+    // Тёмный цвет под прозрачными углами скруглённой canvas-карточки,
+    // чтобы вместо белых квадратов были аккуратные тёмные уголки.
+    plane.setAttribute('material', hudPlaneMaterial({ color: '#0A0F1C', opacity: 1 }));
+    const applyMap = function () {
+      const mc = plane.components && plane.components.material;
+      if (mc && mc.material && texture) {
+        mc.material.map = texture;
+        // color умножается на текстуру — при наличии карты делаем его белым
+        mc.material.color.set('#FFFFFF');
+        mc.material.needsUpdate = true;
+      }
+    };
+    if (plane.hasLoaded) applyMap();
+    else plane.addEventListener('loaded', applyMap, { once: true });
     setRenderOrder(plane, 20);
+    HUD.card.appendChild(plane);
 
-    HUD.card.appendChild(cardButton('prev', -0.74, -0.58, function () { M.UI.nextExhibit(-1); }));
-    HUD.card.appendChild(cardButton('next', 0.74, -0.58, function () { M.UI.nextExhibit(1); }));
-    HUD.card.appendChild(cardButton('close', 0.79, 0.56, function () { M.UI.closeExhibit(); }));
+    plane.setAttribute('animation__in', {
+      property: 'scale', from: '0.86 0.86 0.86', to: '1 1 1',
+      dur: 260, easing: 'easeOutCubic'
+    });
+
+    // Одна крупная кнопка закрытия (стрелки убраны — интерфейс проще).
+    // Смена экспоната без VR — стрелки клавиатуры ← →, в VR — закрыть
+    // и выбрать следующий маркер.
+    const r = Math.max(0.065, Math.min(0.09, cardW * 0.055));
+    const closeY = -cardH / 2 + r * 1.5;
+    HUD.card.appendChild(cardButton('close', cardW / 2 - r * 1.25, closeY,
+      function () { M.UI.closeExhibit(); }, r));
 
     HUD.card.setAttribute('visible', 'true');
     M.sfx.play('open');
   };
 
   VR.closeCard = function () {
-    if (!HUD.card) return;
-    cardToken++;
-    HUD.card.setAttribute('visible', 'false');
-    M.tex.disposeTree(HUD.card);
-    HUD.card.innerHTML = '';
-    if (HUD.info) HUD.info.setAttribute('visible', 'true');
-    if (HUD.exit) HUD.exit.setAttribute('visible', 'true');
+    releaseCard();
+    if (State.isVRMode) {
+      if (HUD.info) HUD.info.setAttribute('visible', 'true');
+      if (HUD.exit) HUD.exit.setAttribute('visible', 'true');
+    }
     const eC = document.getElementById('exhibits-container');
     const lC = document.getElementById('links-container');
-    if (eC) eC.setAttribute('visible', 'true');
-    if (lC) lC.setAttribute('visible', 'true');
+    if (eC && !State.loading) eC.setAttribute('visible', 'true');
+    if (lC && !State.loading) lC.setAttribute('visible', 'true');
   };
 
   // ── Камера и курсоры ─────────────────────────────────────────────────────
@@ -524,6 +802,7 @@
     configureCameraVR();
     enableGaze(true);
     VR.installStereo();
+    VR.fixHudInWorld();
     VR.showHUD(true);
     VR.showGuideIfNeeded();
     requestFullscreen();
@@ -563,6 +842,26 @@
     if (!State.isVRMode) VR.enterStereo();
   };
 
+  // Прямой вход в VR без модального окна: «Войти в VR» сразу запускает
+  // режим (стерео или WebXR) и показывает VR-обучение. Разрешение датчиков
+  // запрашиваем без остановки на модалке — при отказе входим в стерео
+  // без трекинга головы (управление взглядом/свайпом остаётся).
+  VR.enterVR = async function () {
+    if (State.isVRMode) return;
+    VR.hideModal();
+    M.UI.closePanels();
+    if (State.cardOpen) M.UI.closeExhibit();
+
+    // Запрашиваем датчики без модалки (null = без визуального статуса).
+    // Это часть user-gesture клика, поэтому iOS разрешит запрос.
+    if (!State.sensorGranted) {
+      const granted = await VR.requestSensors(null);
+      State.sensorGranted = Boolean(granted);
+      if (!granted) console.warn('[Музей] Датчики недоступны — входим в стерео без трекинга.');
+    }
+    await VR.enter();
+  };
+
   VR.exit = function () {
     if (State.xr && State.sceneEl && State.sceneEl.is('vr-mode')) {
       try { State.sceneEl.exitVR(); } catch (e) { /* ignore */ }
@@ -582,6 +881,7 @@
     VR.hideGuide();
     State.vrGuideShown = false;
     VR.closeCard();
+    VR.restoreHudToCamera();
     VR.showHUD(false);
     resetGazeComponents();
 
@@ -620,6 +920,7 @@
     State.xr = true;
     setVRState(true);
     enableGaze(true);
+    VR.fixHudInWorld();
     VR.showHUD(true);
     VR.showGuideIfNeeded();
     M.sfx.play('enter');
@@ -635,7 +936,6 @@
   VR.openModal = function () {
     const modal = document.getElementById('vr-modal');
     if (!modal) return;
-    enterWithoutSensors = false;
     const start = document.getElementById('vr-start-btn');
     if (start) {
       start.textContent = xrSupport === false ? 'Войти в VR (Cardboard)' : 'Войти в VR';
@@ -666,10 +966,13 @@
     const modal = document.getElementById('vr-modal');
     const startBtn = document.getElementById('vr-start-btn');
     const cancelBtn = document.getElementById('vr-cancel-btn');
-    const statusEl = document.getElementById('vr-permission-status');
     const exitBtn = document.getElementById('vr-exit-btn');
 
-    if (vrBtn) vrBtn.addEventListener('click', VR.openModal);
+    if (vrBtn) vrBtn.addEventListener('click', function () {
+      // Прямой вход в VR без модального окна: VR запускается сразу,
+      // при входе автоматически покажется VR-обучение (по режиму).
+      VR.enterVR();
+    });
     if (cancelBtn) cancelBtn.addEventListener('click', VR.hideModal);
     if (modal) {
       modal.addEventListener('click', function (e) {
@@ -678,35 +981,13 @@
     }
 
     if (startBtn) {
-      startBtn.addEventListener('click', async function () {
+      startBtn.addEventListener('click', function () {
         if (startBtn.disabled) return;
-
-        if (!enterWithoutSensors) {
-          startBtn.disabled = true;
-          let granted = false;
-          try {
-            granted = await VR.requestSensors(statusEl);
-          } finally {
-            startBtn.disabled = false;
-          }
-          if (!granted) {
-            // Не блокируем VR полностью: датчики могут быть запрещены,
-            // но стереорежим и управление взглядом мышью/свайпом остаются.
-            State.sensorGranted = false;
-            enterWithoutSensors = true;
-            startBtn.textContent = 'Войти без датчиков';
-            if (statusEl) {
-              statusEl.style.display = 'block';
-              statusEl.dataset.type = 'error';
-              statusEl.textContent = 'Датчики недоступны. Можно войти в стереорежим и осматриваться свайпом или мышью, а на объекты смотреть через прицел. Нажмите «Войти без датчиков».';
-            }
-            return;
-          }
-          State.sensorGranted = true;
-        }
-
-        VR.hideModal();
-        await VR.enter();
+        startBtn.disabled = true;
+        // Прямой вход в VR: датчики разрешаются автоматически, модалка
+        // закрывается, VR стартует сразу и показывает VR-обучение.
+        VR.enterVR();
+        setTimeout(function () { startBtn.disabled = false; }, 600);
       });
     }
 

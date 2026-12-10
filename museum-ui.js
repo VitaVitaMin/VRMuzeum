@@ -22,6 +22,7 @@
       'rooms-panel', 'rooms-list', 'rooms-progress', 'rooms-close-btn', 'rooms-reset-btn',
       'settings-panel', 'settings-gaze', 'settings-sound', 'settings-labels',
       'settings-motion', 'settings-close-btn', 'settings-tutorial-btn', 'settings-reset-btn',
+      'settings-tutorial-mode',
       'exhibit-overlay', 'exhibit-card', 'exhibit-close-btn', 'exhibit-img-wrap',
       'exhibit-img', 'exhibit-category', 'exhibit-visited-badge', 'exhibit-modal-title',
       'exhibit-meta', 'exhibit-desc', 'exhibit-fact-wrap', 'exhibit-fact',
@@ -36,6 +37,7 @@
       dom[id.replace(/-([a-z])/g, (m, c) => c.toUpperCase())] = document.getElementById(id);
     });
     dom.gazeButtons = $$('#settings-gaze [data-gaze]');
+    dom.tutorialModeButtons = $$('#settings-tutorial-mode [data-tutorial-mode]');
   }
 
   // ── Тосты ─────────────────────────────────────────────────────────────────
@@ -219,6 +221,14 @@
     if (dom.settingsSound) dom.settingsSound.checked = Boolean(s.sound);
     if (dom.settingsLabels) dom.settingsLabels.checked = Boolean(s.labels);
     if (dom.settingsMotion) dom.settingsMotion.checked = Boolean(s.reduceMotion);
+    if (dom.tutorialModeButtons) {
+      const mode = s.tutorialMode === 'always' ? 'always' : 'first';
+      dom.tutorialModeButtons.forEach(function (btn) {
+        const active = btn.dataset.tutorialMode === mode;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+    }
 
     const gazeEl = document.getElementById('debug-gaze-val');
     if (gazeEl) gazeEl.textContent = String(s.gaze) + ' мс';
@@ -280,92 +290,21 @@
     State.lastFocused = document.activeElement;
     M.sfx.play('open');
 
-    if (State.isVRMode) {
-      if (M.VR && M.VR.openCard) M.VR.openCard(exhibit, i, list.length);
-    } else {
-      renderHtmlCard(exhibit, i, list.length);
-    }
+    // Карточка всегда в 3D: её можно нажимать мышью, пальцем и взглядом.
+    if (M.VR && M.VR.openCard) M.VR.openCard(exhibit, i, list.length);
   };
-
-  function renderHtmlCard(exhibit, index, total) {
-    if (!dom.exhibitOverlay) return;
-
-    if (dom.exhibitModalTitle) dom.exhibitModalTitle.textContent = exhibit.title || 'Экспонат';
-    if (dom.exhibitDesc) dom.exhibitDesc.textContent = M.stripHtml(exhibit.description || '');
-    if (dom.exhibitFact) dom.exhibitFact.textContent = M.stripHtml(exhibit.fact || '');
-    if (dom.exhibitFactWrap) dom.exhibitFactWrap.style.display = exhibit.fact ? 'flex' : 'none';
-    if (dom.exhibitCategory) dom.exhibitCategory.textContent = exhibit.category || 'Экспонат музея';
-    if (dom.exhibitCounter) dom.exhibitCounter.textContent = (index + 1) + ' / ' + total;
-    if (dom.exhibitVisitedBadge) dom.exhibitVisitedBadge.style.display = 'inline-flex';
-
-    if (dom.exhibitMeta) {
-      dom.exhibitMeta.innerHTML = '';
-      [exhibit.year, exhibit.author].filter(Boolean).forEach(function (value) {
-        const chip = document.createElement('span');
-        chip.className = 'meta-chip';
-        chip.textContent = value;
-        dom.exhibitMeta.appendChild(chip);
-      });
-    }
-
-    if (dom.exhibitImgWrap && dom.exhibitImg) {
-      if (exhibit.image) {
-        dom.exhibitImgWrap.style.display = '';
-        dom.exhibitImg.alt = exhibit.title || 'Экспонат';
-        dom.exhibitImg.onerror = function () { dom.exhibitImgWrap.style.display = 'none'; };
-        dom.exhibitImg.src = exhibit.image;
-      } else {
-        dom.exhibitImgWrap.style.display = 'none';
-        dom.exhibitImg.removeAttribute('src');
-      }
-    }
-
-    // Скрываем 3D-маркеры, чтобы они не перекрывали HTML-карточку
-    const eC = document.getElementById('exhibits-container');
-    const lC = document.getElementById('links-container');
-    if (eC) eC.setAttribute('visible', 'false');
-    if (lC) lC.setAttribute('visible', 'false');
-
-    dom.exhibitOverlay.style.display = 'flex';
-    dom.exhibitOverlay.setAttribute('aria-hidden', 'false');
-    requestAnimationFrame(function () {
-      requestAnimationFrame(function () { dom.exhibitOverlay.classList.add('open'); });
-    });
-
-    setTimeout(function () {
-      if (dom.exhibitCloseBtn) dom.exhibitCloseBtn.focus({ preventScroll: true });
-    }, 120);
-  }
-
-  function hideHtmlCard() {
-    if (dom.exhibitOverlay) {
-      dom.exhibitOverlay.classList.remove('open');
-      dom.exhibitOverlay.setAttribute('aria-hidden', 'true');
-      setTimeout(function () {
-        if (!dom.exhibitOverlay.classList.contains('open')) dom.exhibitOverlay.style.display = 'none';
-      }, 320);
-    }
-    const eC = document.getElementById('exhibits-container');
-    const lC = document.getElementById('links-container');
-    if (eC && !State.isVRMode) eC.setAttribute('visible', 'true');
-    if (lC && !State.isVRMode) lC.setAttribute('visible', 'true');
-  }
 
   UI.closeExhibit = function () {
     const wasOpen = State.cardOpen;
-    if (State.isVRMode) {
-      if (M.VR && M.VR.closeCard) M.VR.closeCard();
-    } else {
-      hideHtmlCard();
-    }
+    if (M.VR && M.VR.closeCard) M.VR.closeCard();
     State.cardOpen = false;
     State.cardExhibitId = null;
     document.body.classList.remove('is-card-open');
 
     const eC = document.getElementById('exhibits-container');
     const lC = document.getElementById('links-container');
-    if (eC) eC.setAttribute('visible', 'true');
-    if (lC) lC.setAttribute('visible', 'true');
+    if (eC && !State.loading) eC.setAttribute('visible', 'true');
+    if (lC && !State.loading) lC.setAttribute('visible', 'true');
 
     if (wasOpen) {
       M.sfx.play('close');
@@ -432,13 +371,12 @@
         title: 'VR с управлением взглядом',
         html:
           (mobile
-            ? '<p>Нажмите <b>«Режим VR»</b> внизу экрана, вставьте телефон в очки Cardboard и разрешите доступ к датчикам.</p>'
-            : '<p>На телефоне откроется VR-режим для очков Cardboard. На компьютере VR можно проверить через <b>Debug → Тест VR</b>.</p>') +
+            ? '<p>Нажмите <b>«Режим VR»</b> внизу экрана — VR запустится сразу. Вставьте телефон в очки Cardboard, обзор будет следить за датчиками.</p>'
+            : '<p>В VR можно войти кнопкой <b>«Режим VR»</b> (включите Debug-панель ` — «Тест VR»): WebXR или стерео Cardboard.</p>') +
           '<ul class="tutorial-list">' +
-          '<li>Поворачивайте голову — обзор следует за взглядом.</li>' +
-          '<li>Наведите <b>прицел</b> на объект и удерживайте <b>2 секунды</b>.</li>' +
-          '<li>Кольцо вокруг объекта покажет прогресс.</li>' +
-          '<li>Выход — кнопка <b>«Выход»</b> в углу обзора или <b>Esc</b>.</li>' +
+          '<li>В VR всё обучение, кнопки и карточки стоят <b>в пространстве</b> — не следуют за взглядом.</li>' +
+          '<li>Своё <b>VR-обучение</b> покажется сразу после входа в VR — его можно пройти или пропустить.</li>' +
+          '<li>Режим показа обучения меняется в <b>⚙ Настройках → «Режим представления»</b>.</li>' +
           '</ul>'
       },
       {
@@ -540,8 +478,8 @@
     }
     if (save) {
       const dontShow = dom.tutorialDontShow ? dom.tutorialDontShow.checked : true;
-      State.tutorialSeen = dontShow;
-      M.storage.setTutorialSeen(dontShow);
+      State.tutorialNormalSeen = dontShow;
+      M.storage.setTutorialNormalSeen(dontShow);
     }
     if (dom.helpBtn) {
       try { dom.helpBtn.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
@@ -580,6 +518,16 @@
         M.sfx.play('tap');
       });
     });
+    if (dom.tutorialModeButtons) {
+      dom.tutorialModeButtons.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          State.settings.tutorialMode = btn.dataset.tutorialMode === 'always' ? 'always' : 'first';
+          M.storage.saveSettings(State.settings);
+          UI.syncSettings();
+          M.sfx.play('tap');
+        });
+      });
+    }
     if (dom.settingsSound) {
       dom.settingsSound.addEventListener('change', function () {
         State.settings.sound = dom.settingsSound.checked;
@@ -684,10 +632,10 @@
       return;
     }
 
-    if (State.cardOpen && !State.isVRMode) {
+    if (State.cardOpen) {
       if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') { e.preventDefault(); UI.nextExhibit(-1); }
       if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') { e.preventDefault(); UI.nextExhibit(1); }
-      if (e.key === 'Tab') trapFocus(e, dom.exhibitOverlay);
+      if (e.key === 'Tab' && dom.exhibitOverlay) trapFocus(e, dom.exhibitOverlay);
     }
   }
 
@@ -709,7 +657,8 @@
     cacheDom();
     State.settings = M.storage.loadSettings();
     State.progress = M.storage.loadProgress();
-    State.tutorialSeen = M.storage.tutorialSeen();
+    State.tutorialNormalSeen = M.storage.tutorialNormalSeen();
+    State.tutorialVrSeen = M.storage.tutorialVrSeen();
 
     document.body.classList.add(mode === 'mobile' ? 'is-mobile' : 'is-pc');
     if (dom.deviceModeBadge) {

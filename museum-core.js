@@ -15,16 +15,19 @@
 
   // ── Константы ─────────────────────────────────────────────────────────────
   const STORAGE = {
-    settings: 'vrmuseum.settings.v2',
+    settings: 'vrmuseum.settings.v3',
     progress: 'vrmuseum.progress.v2',
-    tutorial: 'vrmuseum.tutorial.v2'
+    tutorial: 'vrmuseum.tutorial.v3'
   };
 
   const DEFAULT_SETTINGS = {
-    gaze: 2000,
+    gaze: 1500,
     sound: true,
     labels: true,
-    reduceMotion: false
+    reduceMotion: false,
+    // 'first' — обучение только в первый раз (отдельно для обычного и VR),
+    // 'always' — показывать при каждом входе в музей и при каждом входе в VR
+    tutorialMode: 'first'
   };
 
   const MARKER_NEAR = 4.5;
@@ -60,7 +63,8 @@
     progress: { visited: {}, rooms: {}, celebrated: false },
     tutorialOpen: false,
     tutorialStep: 0,
-    tutorialSeen: false,
+    tutorialNormalSeen: false,
+    tutorialVrSeen: false,
     vrGuideShown: false,
     panel: null,
     soundCtx: null,
@@ -105,7 +109,8 @@
     saveSettings(settings) {
       Storage.saveJSON(STORAGE.settings, {
         gaze: settings.gaze, sound: settings.sound, labels: settings.labels,
-        reduceMotion: settings.reduceMotion
+        reduceMotion: settings.reduceMotion,
+        tutorialMode: settings.tutorialMode === 'always' ? 'always' : 'first'
       });
     },
     loadProgress() {
@@ -117,8 +122,27 @@
       };
     },
     saveProgress(progress) { Storage.saveJSON(STORAGE.progress, progress); },
-    tutorialSeen() { return Storage.loadJSON(STORAGE.tutorial, {}).seen === true; },
-    setTutorialSeen(seen) { Storage.saveJSON(STORAGE.tutorial, { seen: Boolean(seen) }); }
+    // Обучение разделено: обычное (HTML) и VR (внутри сцены).
+    // Старый формат { seen: true } читается как «обычное пройдено».
+    tutorialState() {
+      const saved = Storage.loadJSON(STORAGE.tutorial, {});
+      return {
+        normalSeen: saved.normalSeen === true || saved.seen === true,
+        vrSeen: saved.vrSeen === true
+      };
+    },
+    tutorialNormalSeen() { return Storage.tutorialState().normalSeen; },
+    tutorialVrSeen() { return Storage.tutorialState().vrSeen; },
+    setTutorialNormalSeen(seen) {
+      const s = Storage.tutorialState();
+      s.normalSeen = Boolean(seen);
+      Storage.saveJSON(STORAGE.tutorial, s);
+    },
+    setTutorialVrSeen(seen) {
+      const s = Storage.tutorialState();
+      s.vrSeen = Boolean(seen);
+      Storage.saveJSON(STORAGE.tutorial, s);
+    }
   };
 
   // ── Звук интерфейса (WebAudio, без файлов) ─────────────────────────────────
@@ -172,32 +196,198 @@
   });
 
   // ── Загрузка изображений ──────────────────────────────────────────────────
+  // Картинки в assets/ весят ~40 МБ каждая. Если держать их в памяти, браузер
+  // раздувает JPEG до сотен мегабайт и вкладка начинает «жевать» процессор.
+  // Поэтому сразу уменьшаем изображение до нужного размера и храним canvas.
+  const CARD_MAX = 1200;      // максимальная сторона картинки экспоната
+  const CARD_CACHE_MAX = 16;  // сколько уменьшенных картинок держим в памяти
+  // Панорамы — максимум качество: ПК использует полный размер исходника
+  // (без сжатия), телефон — до 4K (ограничение VRAM). Сжимать мы только
+  // картинки экспонатов (см. CARD_MAX).
+  const PANO_MAX = Number.MAX_SAFE_INTEGER;
+  const PANO_MAX_MOBILE = 4096;
+  const PANO_CACHE_MAX = 4;
+
   const ImageCache = M.image = {
-    cache: new Map(),
-    get(url) { return url ? ImageCache.cache.get(url) : null; },
-    load(url, timeout) {
+    _pictures: new Map(),   // key -> canvas
+    _panos: new Map(),      // url -> { canvas, texture }
+    _pending: new Map(),    // key -> Promise
+    _preloadToken: 0,
+
+    _remember(store, key, value, limit, onEvict) {
+      if (store.has(key)) store.delete(key);
+      store.set(key, value);
+      while (store.size > limit) {
+        const first = store.keys().next().value;
+        const old = store.get(first);
+        store.delete(first);
+        if (onEvict) { try { onEvict(old, first); } catch (e) { /* ignore */ } }
+      }
+      return value;
+    },
+
+    _maxDim() { return State.mode === 'mobile' ? 1024 : CARD_MAX; },
+
+    // Промис на уменьшенный canvas. Оригинал освобождается сразу.
+    _decode(url, maxDim) {
+      const key = url + '|' + maxDim;
+      if (ImageCache._pictures.has(key)) {
+        const canvas = ImageCache._pictures.get(key);
+        return Promise.resolve(ImageCache._remember(ImageCache._pictures, key, canvas, CARD_CACHE_MAX));
+      }
+      if (ImageCache._pending.has(key)) return ImageCache._pending.get(key);
+
+      const job = (async function () {
+        let source = null;
+        let width = 0, height = 0;
+        try {
+          if (window.createImageBitmap) {
+            const res = await fetch(url, { cache: 'force-cache' });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const blob = await res.blob();
+            const probe = await createImageBitmap(blob);
+            width = probe.width; height = probe.height;
+            source = probe;
+            const scale = Math.min(1, maxDim / Math.max(width, height));
+            if (scale < 0.999) {
+              try {
+                const bmp = await createImageBitmap(blob, {
+                  resizeWidth: Math.max(1, Math.round(width * scale)),
+                  resizeHeight: Math.max(1, Math.round(height * scale)),
+                  resizeQuality: 'high'
+                });
+                try { probe.close(); } catch (e) { /* ignore */ }
+                source = bmp; width = bmp.width; height = bmp.height;
+              } catch (e2) {
+                source = probe;
+              }
+            }
+          } else {
+            source = await new Promise(function (resolve, reject) {
+              const im = new Image();
+              im.decoding = 'async';
+              im.onload = function () { resolve(im); };
+              im.onerror = reject;
+              im.src = url;
+            });
+            width = source.naturalWidth || source.width;
+            height = source.naturalHeight || source.height;
+          }
+          if (!source || !width || !height) return null;
+          const scale = Math.min(1, maxDim / Math.max(width, height));
+          const w = Math.max(1, Math.round(width * scale));
+          const h = Math.max(1, Math.round(height * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w; canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(source, 0, 0, w, h);
+          try { if (source.close) source.close(); } catch (e) { /* ignore */ }
+          return ImageCache._remember(ImageCache._pictures, key, canvas, CARD_CACHE_MAX);
+        } catch (e) {
+          return null;
+        } finally {
+          ImageCache._pending.delete(key);
+        }
+      })();
+      ImageCache._pending.set(key, job);
+      return job;
+    },
+
+    // Готовый уменьшенный canvas (или null).
+    get(url, maxDim) {
+      if (!url) return null;
+      const key = url + '|' + (maxDim || ImageCache._maxDim());
+      const canvas = ImageCache._pictures.get(key);
+      if (!canvas) return null;
+      return ImageCache._remember(ImageCache._pictures, key, canvas, CARD_CACHE_MAX);
+    },
+
+    // Совместимый промис загрузки (возвращает canvas, а не огромный Image).
+    load(url, timeout, maxDim) {
       if (!url) return Promise.resolve(null);
-      if (ImageCache.cache.has(url)) return Promise.resolve(ImageCache.cache.get(url));
+      const job = ImageCache._decode(url, maxDim || ImageCache._maxDim());
+      if (!timeout) return job;
       return new Promise(function (resolve) {
-        const img = new Image();
-        let done = false;
-        const finish = function (result) {
-          if (done) return;
-          done = true;
-          clearTimeout(timer);
-          if (result) ImageCache.cache.set(url, result);
-          resolve(result);
-        };
-        const timer = setTimeout(() => finish(null), timeout || 6000);
-        img.onload = () => {
-          const decode = img.decode ? img.decode().catch(() => {}) : Promise.resolve();
-          decode.then(() => finish(img));
-        };
-        img.onerror = () => finish(null);
-        img.decoding = 'async';
-        img.src = url;
+        const timer = setTimeout(function () { resolve(ImageCache.get(url, maxDim)); }, timeout);
+        job.then(function (v) { clearTimeout(timer); resolve(v); });
       });
-    }
+    },
+
+    // Панорама: отдельный кэш + THREE.CanvasTexture.
+    panoramaTexture(url) {
+      if (!url) return Promise.resolve(null);
+      const cached = ImageCache._panos.get(url);
+      if (cached) {
+        ImageCache._remember(ImageCache._panos, url, cached, PANO_CACHE_MAX, ImageCache._disposePano);
+        return Promise.resolve(cached.texture);
+      }
+      return ImageCache._decode(url, State.mode === 'mobile' ? PANO_MAX_MOBILE : PANO_MAX).then(function (canvas) {
+        if (!canvas) return null;
+        let texture = null;
+        try {
+          texture = new THREE.CanvasTexture(canvas);
+          if (THREE.SRGBColorSpace) texture.colorSpace = THREE.SRGBColorSpace;
+          texture.minFilter = THREE.LinearFilter;
+          texture.magFilter = THREE.LinearFilter;
+          texture.generateMipmaps = false;
+          texture.needsUpdate = true;
+        } catch (e) { texture = null; }
+        const entry = { canvas: canvas, texture: texture };
+        ImageCache._remember(ImageCache._panos, url, entry, PANO_CACHE_MAX, ImageCache._disposePano);
+        return texture;
+      });
+    },
+
+    _disposePano(entry) {
+      if (!entry || !entry.texture) return;
+      // Не освобождаем текстуру, которая прямо сейчас показана на небе.
+      try {
+        const sky = State.skyEl;
+        const mesh = sky && sky.getObject3D && sky.getObject3D('mesh');
+        if (mesh && mesh.material && mesh.material.map === entry.texture) return;
+      } catch (e) { /* ignore */ }
+      try { entry.texture.dispose(); } catch (e) { /* ignore */ }
+    },
+
+    // Предзагрузка всех картинок зала (панорама + экспонаты).
+    preloadRoom(room, onProgress) {
+      const urls = [];
+      if (room && room.panorama) urls.push(room.panorama);
+      ((room && room.exhibits) || []).forEach(function (ex) { if (ex.image) urls.push(ex.image); });
+      const uniq = [];
+      urls.forEach(function (u) { if (u && uniq.indexOf(u) < 0) uniq.push(u); });
+      if (!uniq.length) { if (onProgress) onProgress(1); return Promise.resolve(); }
+
+      const myToken = ++ImageCache._preloadToken;
+      let done = 0;
+      let idx = 0;
+      const total = uniq.length;
+      const concurrency = State.mode === 'mobile' ? 2 : 3;
+
+      function finishOne() {
+        done++;
+        if (onProgress) onProgress(Math.min(1, done / total));
+      }
+
+      function worker() {
+        if (myToken !== ImageCache._preloadToken) return Promise.resolve();
+        const i = idx++;
+        if (i >= total) return Promise.resolve();
+        const url = uniq[i];
+        const isPano = room && url === room.panorama;
+        const job = isPano ? ImageCache.panoramaTexture(url) : ImageCache._decode(url, ImageCache._maxDim());
+        return job.then(function () { finishOne(); return worker(); });
+      }
+
+      const workers = [];
+      for (let k = 0; k < Math.min(concurrency, total); k++) workers.push(worker());
+      return Promise.all(workers).then(function () {});
+    },
+
+    // Прервать текущую предзагрузку (быстрый переход в другой зал).
+    cancelPreload() { ImageCache._preloadToken++; }
   };
 
   // ── Общие помощники Canvas ────────────────────────────────────────────────
@@ -262,6 +452,22 @@
     ctx.save();
     roundRect(ctx, x, y, w, h, radius || 0);
     ctx.clip();
+    ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+    ctx.restore();
+  }
+
+  // Вписывает картинку целиком, без обрезки (как фотография в рамке).
+  function drawContain(ctx, img, x, y, w, h, radius, bg) {
+    const scale = Math.min(w / img.width, h / img.height);
+    const dw = img.width * scale;
+    const dh = img.height * scale;
+    ctx.save();
+    roundRect(ctx, x, y, w, h, radius || 0);
+    ctx.clip();
+    if (bg) {
+      ctx.fillStyle = bg;
+      ctx.fillRect(x, y, w, h);
+    }
     ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
     ctx.restore();
   }
@@ -373,6 +579,33 @@
           ctx.lineTo(C - 22 * dir, 128);
           ctx.lineTo(C + 22 * dir, 188);
           ctx.stroke();
+        }
+        return c.toDataURL('image/png');
+      });
+    },
+
+    // Бесконечный «космический» пол из точек для экрана загрузки зала.
+    floorDots() {
+      const key = 'floorDots';
+      return cacheTexture(key, function () {
+        const S = 256, cells = 4, step = S / cells;
+        const c = document.createElement('canvas');
+        c.width = S; c.height = S;
+        const ctx = c.getContext('2d');
+        ctx.clearRect(0, 0, S, S);
+        for (let y = 0; y < cells; y++) {
+          for (let x = 0; x < cells; x++) {
+            const cx = x * step + step / 2;
+            const cy = y * step + step / 2;
+            const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, 7);
+            g.addColorStop(0, 'rgba(186,230,253,0.95)');
+            g.addColorStop(0.35, 'rgba(56,189,248,0.62)');
+            g.addColorStop(1, 'rgba(56,189,248,0)');
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
         return c.toDataURL('image/png');
       });
@@ -498,101 +731,271 @@
       });
     },
 
+    // Страницы VR-обучения: живут в VR-пространстве (не закреплены за взглядом).
+    // page: 0..2. Кнопка навигации рисуется на самой текстуре, интерактивная
+    // зона создаётся в museum-vr.js поверх неё.
+    vrTutorial(page, gazeSeconds) {
+      const p = Math.max(0, Math.min(2, page | 0));
+      const key = 'vrtut|' + p + '|' + gazeSeconds;
+      return cacheTexture(key, function () {
+        const W = 1024, H = 760;
+        const c = document.createElement('canvas');
+        c.width = W; c.height = H;
+        const ctx = c.getContext('2d');
+        const bg = ctx.createLinearGradient(0, 0, 0, H);
+        bg.addColorStop(0, 'rgba(13,17,29,0.98)');
+        bg.addColorStop(1, 'rgba(8,11,20,0.98)');
+        ctx.fillStyle = bg;
+        roundRect(ctx, 0, 0, W, H, 52);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(56,189,248,0.7)';
+        ctx.lineWidth = 6;
+        roundRect(ctx, 4, 4, W - 8, H - 8, 50);
+        ctx.stroke();
+
+        const pages = [
+          {
+            tag: '🎓  VR-ОБУЧЕНИЕ · 1 / 3',
+            title: 'Добро пожаловать в VR',
+            lines: [
+              'Поворачивайте голову — обзор зала',
+              'следует за вами. Это весь обзор.',
+              '',
+              'В центре обзора — прицел. Он — единственный',
+              'элемент, закреплённый за взглядом:',
+              'плашки и кнопки стоят в пространстве.'
+            ]
+          },
+          {
+            tag: '🎓  VR-ОБУЧЕНИЕ · 2 / 3',
+            title: 'Экспонаты',
+            lines: [
+              'Янтарные маркеры — экспонаты.',
+              'Наведите прицел и удерживайте взгляд',
+              (gazeSeconds / 1000).toFixed(1).replace('.', ',') + ' с — откроется 3D-карточка',
+              'с фото и описанием рядом с маркером.',
+              '',
+              'Закрыть — круглая кнопка «✕» на карточке'
+            ]
+          },
+          {
+            tag: '🎓  VR-ОБУЧЕНИЕ · 3 / 3',
+            title: 'Переходы и выход',
+            lines: [
+              'Голубые маркеры со стрелкой — переходы',
+              'в другие залы: тот же удержанный взгляд.',
+              '',
+              'Кнопка «Выход» (в пространстве) —',
+              'вернуться в обычный режим. Длительность',
+              'взгляда меняется в настройках (1,5–3 с).'
+            ]
+          }
+        ];
+        const page = pages[p];
+
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#38BDF8';
+        ctx.font = '700 28px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        ctx.fillText(page.tag, W / 2, 64);
+
+        ctx.fillStyle = '#F8FAFC';
+        ctx.font = '700 58px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        ctx.fillText(ellipsize(ctx, page.title, W - 120), W / 2, 150);
+
+        let y = 226;
+        page.lines.forEach(function (line) {
+          ctx.fillStyle = line === '' ? '#CBD5E1' : '#CBD5E1';
+          ctx.font = '500 32px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+          ctx.fillText(line, W / 2, y);
+          y += 56;
+        });
+
+        // Точки-индикаторы страниц
+        for (let i = 0; i < 3; i++) {
+          const dx = W / 2 - 60 + i * 60;
+          ctx.beginPath();
+          ctx.arc(dx, 540, i === p ? 11 : 7, 0, Math.PI * 2);
+          ctx.fillStyle = i === p ? '#38BDF8' : 'rgba(148,163,184,0.4)';
+          ctx.fill();
+        }
+
+        // Кнопка: «Далее» на 0–1, «Готово» на 2 (зона накладывается в VR-коде)
+        const bx = 262, by = 606, bw = 500, bh = 96;
+        const grad = ctx.createLinearGradient(bx, by, bx, by + bh);
+        grad.addColorStop(0, p === 2 ? '#22C55E' : '#38BDF8');
+        grad.addColorStop(1, p === 2 ? '#15803D' : '#0284C7');
+        ctx.fillStyle = grad;
+        roundRect(ctx, bx, by, bw, bh, 48);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+        ctx.lineWidth = 3;
+        roundRect(ctx, bx, by, bw, bh, 48);
+        ctx.stroke();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = '700 38px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(p === 2 ? 'ГОТОВО' : 'ДАЛЬШЕ', W / 2, by + bh / 2 + 2);
+        return c.toDataURL('image/png');
+      });
+    },
+
     card(exhibit, image, index, total) {
-      const W = 1320, H = 1000;
+      const canvas = Tex.cardCanvas(exhibit, image, index, total);
+      return canvas.toDataURL('image/jpeg', 0.9);
+    },
+
+    // Возвращает canvas (без дорогого toDataURL) — используется для 3D-карточки.
+    // Высота карточки считается по исходному размеру фотографии (без
+    // letterbox-полос и «квадратов»), compact=true — уже карточка для телефона.
+    cardCanvas(exhibit, image, index, total, compact) {
+      const portrait = Boolean(compact);
+      const W = portrait ? 880 : 1080;
+      const PAD = portrait ? 40 : 46;
+      const FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+
+      // Фото: по всей ширине карточки, высота — по родному соотношению сторон
+      let aspect = 16 / 10;
+      if (image && image.width > 4 && image.height > 4) aspect = image.width / image.height;
+      aspect = Math.min(2.4, Math.max(0.5, aspect));
+      const IMG_H = Math.round(W / aspect);
+
+      const F = portrait
+        ? { cat: 28, title: 46, meta: 30, desc: 36, foot: 26, titleStep: 56, descStep: 48 }
+        : { cat: 27, title: 50, meta: 31, desc: 39, foot: 27, titleStep: 60, descStep: 53 };
+      const topPad = portrait ? 32 : 38;
+      const chipH = F.cat + 18;
+
+      // Предварительный замер текста — чтобы сразу вычислить точную высоту
+      const m = document.createElement('canvas');
+      m.width = W; m.height = 8;
+      const mc = m.getContext('2d');
+      mc.font = '700 ' + F.title + 'px ' + FONT;
+      const titleLines = wrapLines(mc, exhibit.title || 'Экспонат', W - PAD * 2, 2);
+      mc.font = '400 ' + F.desc + 'px ' + FONT;
+      const descLines = wrapLines(mc, M.stripHtml(exhibit.description) || 'Описание не заполнено.', W - PAD * 2, portrait ? 4 : 5);
+      const meta = [exhibit.year, exhibit.author].filter(Boolean).join('  ·  ');
+      const H = IMG_H + topPad + 26 +
+        titleLines.length * F.titleStep + 8 +
+        (meta ? F.meta + 40 : 26) +
+        descLines.length * F.descStep + 72;
+
       const c = document.createElement('canvas');
       c.width = W; c.height = H;
       const ctx = c.getContext('2d');
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
 
-      const bg = ctx.createLinearGradient(0, 0, 0, H);
-      bg.addColorStop(0, '#111A2E');
-      bg.addColorStop(1, '#080C17');
-      ctx.fillStyle = bg;
-      roundRect(ctx, 0, 0, W, H, 52);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(245,158,11,0.5)';
-      ctx.lineWidth = 5;
-      roundRect(ctx, 3, 3, W - 6, H - 6, 50);
-      ctx.stroke();
+      // Тёмная подложка на ВСЮ область canvas — чтобы скруглённые углы
+      // карточки не пропадали и не светились белым через материал плоскости.
+      ctx.fillStyle = '#070B15';
+      ctx.fillRect(0, 0, W, H);
 
-      const imgH = 408;
-      let y = 44;
+      // Фон
+      const bg = ctx.createLinearGradient(0, 0, 0, H);
+      bg.addColorStop(0, '#111B31');
+      bg.addColorStop(1, '#070B15');
+      ctx.fillStyle = bg;
+      roundRect(ctx, 0, 0, W, H, 40);
+      ctx.fill();
+
+      // Фотография: на всю ширину, без обрезки и без тёмных полос по бокам
+      ctx.save();
+      roundRect(ctx, 0, 0, W, IMG_H, [40, 40, 0, 0]);
+      ctx.clip();
       if (image) {
-        drawCover(ctx, image, 0, 0, W, imgH, [52, 52, 0, 0]);
-        const shade = ctx.createLinearGradient(0, imgH - 110, 0, imgH);
-        shade.addColorStop(0, 'rgba(8,12,23,0)');
-        shade.addColorStop(1, 'rgba(8,12,23,0.85)');
-        ctx.fillStyle = shade;
-        ctx.fillRect(0, imgH - 110, W, 110);
-        y = imgH + 46;
+        drawContain(ctx, image, 0, 0, W, IMG_H, 0, '#0A0F1C');
       } else {
-        const g = ctx.createLinearGradient(0, 0, W, imgH);
-        g.addColorStop(0, '#0B2A5B');
+        const g = ctx.createLinearGradient(0, 0, W, IMG_H);
+        g.addColorStop(0, '#0E2C5B');
         g.addColorStop(1, '#0E7490');
         ctx.fillStyle = g;
-        roundRect(ctx, 0, 0, W, imgH, [52, 52, 0, 0]);
-        ctx.fill();
-        ctx.font = '700 96px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        ctx.fillRect(0, 0, W, IMG_H);
+        ctx.font = '700 ' + Math.round(F.title * 2.4) + 'px ' + FONT;
         ctx.fillStyle = 'rgba(255,255,255,0.28)';
         ctx.textAlign = 'center';
-        ctx.fillText('🏛', W / 2, 250);
-        y = imgH + 46;
+        ctx.textBaseline = 'middle';
+        ctx.fillText('🏛', W / 2, IMG_H / 2 + 6);
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
       }
-
-      ctx.fillStyle = '#F59E0B';
-      ctx.fillRect(0, 0, W, 12);
+      // Мягкий градиент снизу фото — плавный переход в текстовую зону
+      const shade = ctx.createLinearGradient(0, IMG_H - 120, 0, IMG_H);
+      shade.addColorStop(0, 'rgba(7,11,21,0)');
+      shade.addColorStop(1, 'rgba(7,11,21,0.95)');
+      ctx.fillStyle = shade;
+      ctx.fillRect(0, IMG_H - 120, W, 120);
+      ctx.restore();
 
       ctx.textAlign = 'left';
       ctx.textBaseline = 'alphabetic';
-      ctx.fillStyle = '#F59E0B';
-      ctx.font = '700 28px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.fillText(ellipsize(ctx, (exhibit.category || 'ЭКСПОНАТ МУЗЕЯ').toUpperCase(), 760), 66, y);
 
+      let y = IMG_H + topPad;
+      // «Пиллюля» категории
+      const cat = ellipsize(ctx, (exhibit.category || 'ЭКСПОНАТ МУЗЕЯ').toUpperCase(), W - PAD * 2);
+      ctx.font = '700 ' + F.cat + 'px ' + FONT;
+      const chipW = Math.min(W - PAD * 2, ctx.measureText(cat).width + 40);
+      ctx.fillStyle = 'rgba(245,158,11,0.16)';
+      ctx.strokeStyle = 'rgba(245,158,11,0.4)';
+      ctx.lineWidth = 2;
+      roundRect(ctx, PAD, y - chipH + 6, chipW, chipH, chipH / 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#F5B642';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(cat, PAD + 20, y - chipH / 2 + 8);
+      ctx.textBaseline = 'alphabetic';
+      y += 26;
+
+      // Название
+      ctx.font = '700 ' + F.title + 'px ' + FONT;
       ctx.fillStyle = '#F8FAFC';
-      ctx.font = '700 58px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      const titleLines = wrapLines(ctx, exhibit.title || 'Экспонат', W - 132, 2);
-      let ty = y + 68;
       titleLines.forEach(function (line) {
-        ctx.fillText(line, 66, ty);
-        ty += 64;
+        ctx.fillText(line, PAD, y);
+        y += F.titleStep;
       });
+      y += 8;
 
-      const meta = [exhibit.year, exhibit.author].filter(Boolean).join('  ·  ');
+      // Год · автор
       if (meta) {
-        ctx.fillStyle = '#94A3B8';
-        ctx.font = '500 28px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-        ctx.fillText(ellipsize(ctx, meta, W - 132), 66, ty + 6);
-        ty += 38;
+        ctx.font = '500 ' + F.meta + 'px ' + FONT;
+        ctx.fillStyle = '#8FA3C0';
+        ctx.fillText(ellipsize(ctx, meta, W - PAD * 2), PAD, y + 2);
+        y += F.meta + 22;
       }
 
-      ctx.strokeStyle = 'rgba(245,158,11,0.28)';
+      // Разделитель
+      ctx.strokeStyle = 'rgba(245,158,11,0.30)';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(66, ty + 18);
-      ctx.lineTo(W - 66, ty + 18);
+      ctx.moveTo(PAD, y);
+      ctx.lineTo(W - PAD, y);
       ctx.stroke();
+      y += F.desc + 18;
 
-      ctx.fillStyle = '#CBD5E1';
-      ctx.font = '400 30px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      const descLines = wrapLines(ctx, M.stripHtml(exhibit.description), W - 132, 4);
-      let dy = ty + 66;
+      // Описание
+      ctx.font = '400 ' + F.desc + 'px ' + FONT;
+      ctx.fillStyle = '#C9D5E8';
       descLines.forEach(function (line) {
-        ctx.fillText(line, 66, dy);
-        dy += 42;
+        ctx.fillText(line, PAD, y);
+        y += F.descStep;
       });
 
-      ctx.fillStyle = '#475569';
-      ctx.font = '500 24px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.fillText('Экспонат ' + (index + 1) + ' из ' + total + '  ·  ✓ просмотрено', 66, H - 38);
-
+      // Подвал
+      ctx.font = '500 ' + F.foot + 'px ' + FONT;
+      ctx.fillStyle = '#64748B';
+      ctx.fillText('Экспонат ' + (index + 1) + ' из ' + total + '  ·  ✓ просмотрено', PAD, H - 40);
       ctx.textAlign = 'right';
-      ctx.fillStyle = '#F59E0B';
-      ctx.font = '700 24px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.fillText('ВИРТУАЛЬНЫЙ МУЗЕЙ 360°', W - 66, H - 38);
+      ctx.fillStyle = 'rgba(245,158,11,0.85)';
+      ctx.fillText('МУЗЕЙ 360°', W - PAD, H - 40);
+      ctx.textAlign = 'left';
 
-      return c.toDataURL('image/jpeg', 0.9);
+      // Тонкая янтарная рамка
+      ctx.strokeStyle = 'rgba(245,158,11,0.35)';
+      ctx.lineWidth = 3;
+      roundRect(ctx, 2, 2, W - 4, H - 4, 38);
+      ctx.stroke();
+
+      return c;
     }
   };
 
@@ -614,6 +1017,8 @@
   // ── Универсальная активация (защита от двойного срабатывания) ──────────────
   M.bindActivate = function (el, fn) {
     const run = function () {
+      if (State.loading) return;
+      if (State.cardOpen && el.closest && !el.closest('#exhibit-card3d')) return;
       const t = M.now();
       if (t < State.suppressClickUntil) return;
       if (el._lastActivate && t - el._lastActivate < 360) return;
@@ -659,8 +1064,8 @@
         near: near || MARKER_NEAR,
         far: far || MARKER_FAR,
         isHovered: false,
-        meshOpacity: 1,
-        labelOpacity: 1,
+        meshOpacity: 0,
+        labelOpacity: 0,
         mats: null,
         labelMats: null,
         collectTries: 0
@@ -708,6 +1113,7 @@
 
         item.wrapEl.object3D.getWorldPosition(this._ep);
         const d = this._cp.distanceTo(this._ep);
+        const reveal = typeof item.wrapEl._reveal === 'number' ? item.wrapEl._reveal : 1;
 
         let meshTarget = 1;
         if (!item.isHovered) {
@@ -717,6 +1123,7 @@
             meshTarget = 1 - f * 0.7;
           }
         }
+        meshTarget *= reveal;
         item.meshOpacity += (meshTarget - item.meshOpacity) * 0.18;
         if (Math.abs(meshTarget - item.meshOpacity) < 0.004) item.meshOpacity = meshTarget;
         item.mats.forEach(function (m) { m.opacity = item.meshOpacity; });
@@ -727,6 +1134,7 @@
           else if (d >= item.far) labelTarget = 0;
           else if (d > item.near) labelTarget = (1 - (d - item.near) / (item.far - item.near)) * 0.96;
         }
+        labelTarget *= reveal;
         item.labelOpacity += (labelTarget - item.labelOpacity) * 0.2;
         if (Math.abs(labelTarget - item.labelOpacity) < 0.004) item.labelOpacity = labelTarget;
         item.labelMats.forEach(function (m) { m.opacity = item.labelOpacity; });
@@ -737,10 +1145,42 @@
     }
   });
 
-  // Управление взглядом: удержание 2 секунды, кольцо прогресса у объекта
+  // Плавное появление маркера сверху вниз после загрузки зала
+  AFRAME.registerComponent('marker-reveal', {
+    schema: {
+      delay: { type: 'number', default: 0 },
+      duration: { type: 'number', default: 460 }
+    },
+    init() {
+      this._startAt = M.now() + this.data.delay;
+      this.el._reveal = 0;
+      if (this.el.object3D) this.el.object3D.visible = false;
+    },
+    tick() {
+      const t = M.now() - this._startAt;
+      if (t < 0) {
+        if (this.el.object3D) this.el.object3D.visible = false;
+        return;
+      }
+      const p = M.clamp(t / Math.max(80, this.data.duration), 0, 1);
+      const e = 1 - Math.pow(1 - p, 3);
+      this.el._reveal = e;
+      if (this.el.object3D) {
+        this.el.object3D.visible = true;
+        const s = 0.84 + 0.16 * e;
+        this.el.object3D.scale.set(s, s, s);
+      }
+      if (p >= 1) {
+        this.el._reveal = 1;
+        this.el.removeAttribute('marker-reveal');
+      }
+    }
+  });
+
+  // Управление взглядом: удержание, кольцо прогресса у объекта
   AFRAME.registerComponent('gaze-interactable', {
     schema: {
-      duration: { type: 'number', default: 2000 },
+      duration: { type: 'number', default: 1500 },
       color: { type: 'color', default: '#38BDF8' },
       size: { type: 'number', default: 0.34 },
       enabled: { type: 'boolean', default: true }

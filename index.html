@@ -13,7 +13,7 @@
 
   <!-- A-Frame подключается локально: музей работает без интернета и быстрее грузится -->
   <link rel="preload" href="vendor/aframe.min.js" as="script">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=7">
   <script src="vendor/aframe.min.js"></script>
 </head>
 <body>
@@ -101,6 +101,15 @@
       <p class="setting-note">Чем дольше удержание, тем меньше случайных срабатываний.</p>
     </div>
 
+    <div class="setting-group">
+      <div class="setting-label">Режим представления</div>
+      <div class="segmented" id="settings-tutorial-mode" role="group" aria-label="Режим показа обучения">
+        <button type="button" data-tutorial-mode="first">Только в первый раз</button>
+        <button type="button" data-tutorial-mode="always">Всегда</button>
+      </div>
+      <p class="setting-note">Когда показывать обучение: в обычный и VR-режим — при первом входе или при каждом входе.</p>
+    </div>
+
     <label class="switch-row">
       <span class="switch-copy">
         <span class="switch-title">Звуки интерфейса</span>
@@ -171,8 +180,8 @@
     <a-entity light="type: ambient; color: #FFFFFF; intensity: 1.4"></a-entity>
 
     <!-- Панорама 360°: side: back показывает текстуру изнутри сферы -->
-    <a-sky id="sky-pano" src="assets/123.jpg" rotation="0 -90 0"
-           material="shader: flat; side: back; color: #FFFFFF"></a-sky>
+    <a-sky id="sky-pano" rotation="0 -90 0"
+           material="shader: flat; side: back; color: #000000; transparent: true; opacity: 0"></a-sky>
 
     <!-- Контейнеры объектов -->
     <a-entity id="links-container"></a-entity>
@@ -198,7 +207,7 @@
                   raycaster="objects: .clickable; far: 60; interval: 50; enabled: false">
         </a-entity>
 
-        <!-- 3D-интерфейс внутри VR (создаётся в museum-core.js) -->
+        <!-- 3D-интерфейс внутри VR (создаётся в museum-vr.js) -->
         <a-entity id="vr-hud" visible="false"></a-entity>
 
         <!-- Затемнение для бесшовных переходов между залами -->
@@ -206,6 +215,10 @@
                   material="shader: flat; color: #000000; side: back; transparent: true; opacity: 0"></a-sphere>
       </a-camera>
     </a-entity>
+
+    <!-- 3D-карточка экспоната: в МИРОВОМ пространстве (у маркера),
+         не прикреплена к камере; единая для ПК, телефона и VR -->
+    <a-entity id="exhibit-card3d" visible="false"></a-entity>
   </a-scene>
 
   <!-- ── HTML карточка экспоната (обычный режим) ───────────────────────── -->
@@ -290,7 +303,7 @@
         </div>
         <div class="vr-step">
           <span class="vr-step-num">3</span>
-          <span><b>Управление взглядом:</b> наведите прицел на объект и удерживайте <b>2 секунды</b></span>
+          <span><b>Управление взглядом:</b> наведите прицел на объект и удерживайте <b>1,5 секунды</b></span>
         </div>
         <div class="vr-step">
           <span class="vr-step-num">4</span>
@@ -364,13 +377,15 @@
     </div>
   </div>
 
-  <!-- Порядок важен: конфиг → ядро → интерфейс → сцена → VR → точка входа → роутер -->
-  <script src="config.js"></script>
-  <script src="museum-core.js"></script>
-  <script src="museum-ui.js"></script>
-  <script src="museum-scene.js"></script>
-  <script src="museum-vr.js"></script>
-  <script src="museum-app.js"></script>
-  <script src="main.js"></script>
+  <!-- Порядок важен: конфиг → ядро → интерфейс → сцена → VR → точка входа → админ → роутер -->
+  <!-- ?v=… — бамп версии при изменении, чтобы старые браузеры не использовали кэш -->
+  <script src="config.js?v=9"></script>
+  <script src="museum-core.js?v=10"></script>
+  <script src="museum-ui.js?v=8"></script>
+  <script src="museum-scene.js?v=10"></script>
+  <script src="museum-vr.js?v=12"></script>
+  <script src="museum-app.js?v=7"></script>
+  <script src="museum-admin.js?v=9"></script>
+  <script src="main.js?v=7"></script>
 </body>
 </html>
