@@ -27,7 +27,7 @@ const CONFIG = {
   },
   "rooms": {
     "room1": {
-      "name": "Главный зал",
+      "name": "Часть 1",
       "subtitle": "Часть 1 экспозиции",
       "panorama": "assets/панорама1.jpg",
       "panoramaRotation": "0 -90 0",
@@ -175,7 +175,7 @@ const CONFIG = {
       ]
     },
     "room2": {
-      "name": "Зал 2",
+      "name": "Часть 2",
       "subtitle": "Часть 2 экспозиции",
       "panorama": "assets/панорама2.jpg",
       "panoramaRotation": "0 -90 0",
@@ -319,12 +319,18 @@ const CONFIG = {
           "target": "room1",
           "label": "В зал 1",
           "position": "3.58 -1.76 0.20"
+        },
+        {
+          "id": "lk1_lxhd",
+          "target": "room3",
+          "label": "В «Зал 3»",
+          "position": "-3.43 -2.03 -0.37"
         }
       ]
     },
     "room3": {
       "name": "Зал 3",
-      "subtitle": "Новый зал",
+      "subtitle": "Часть 3 экспозиции",
       "panorama": "assets/панорама3.jpg",
       "panoramaRotation": "0 -90 0",
       "exhibits": [
@@ -461,6 +467,10 @@ const CONFIG = {
     }
   }
 }
+
+
+
+
 
 
 
