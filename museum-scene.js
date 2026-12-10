@@ -652,11 +652,26 @@
     }
 
     let touchStart = null;
+    // Вертикаль свайпа: в бандле A-Frame look-controls при touch вращает
+    // только yaw (onTouchMove -> yawObject.rotation.y), поэтому наклон
+    // panorамы на телефоне добавляем сами через внутренний pitchObject.
+    let lastTouchY = 0;
+    function applyTouchPitch(dy) {
+      if (State.mode !== 'mobile' || State.isVRMode || !dy) return;
+      const lc = State.cameraEl && State.cameraEl.components &&
+                 State.cameraEl.components['look-controls'];
+      if (!lc || !lc.pitchObject) return;
+      // Та же конвенция, что и у мыши в look-controls: свайп вверх -> взгляд вверх
+      lc.pitchObject.rotation.x -= dy * 0.004;
+      lc.pitchObject.rotation.x = Math.max(-1.5, Math.min(1.5, lc.pitchObject.rotation.x));
+    }
+
     canvas.addEventListener('touchstart', function (e) {
       if (State.isVRMode) return;
       const t = e.changedTouches[0];
       if (!t) return;
       touchStart = { x: t.clientX, y: t.clientY, time: M.now(), moved: false };
+      lastTouchY = t.clientY;
     }, { passive: true });
 
     canvas.addEventListener('touchmove', function (e) {
@@ -667,6 +682,8 @@
         touchStart.moved = true;
         State.suppressClickUntil = M.now() + 380;
       }
+      applyTouchPitch(t.clientY - lastTouchY);
+      lastTouchY = t.clientY;
     }, { passive: true });
 
     canvas.addEventListener('touchend', function (e) {

@@ -260,8 +260,10 @@
     cam.getWorldPosition(cp);
     var q = new THREE.Quaternion();
     if (cam.getWorldQuaternion) cam.getWorldQuaternion(q);
+    // Полная линия взгляда (с наклоном головы), не «по горизонтали»:
+    // на телефоне в VR взгляд почти всегда чуть вниз, и панели,
+    // закреплённые горизонтально, уезжают за пределы кадра.
     var fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
-    fwd.y = 0;
     if (fwd.lengthSq() < 0.5) fwd.set(0, 0, -1);
     fwd.normalize();
     var right = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
@@ -271,11 +273,7 @@
 
     var root = (State.sceneEl && State.sceneEl.appendChild) ? State.sceneEl : null;
     if (!root) return;
-    var places = [
-      { el: HUD.info,  pos: cp.clone().add(fwd.clone().multiplyScalar(1.5)),  y: cp.y - 0.44 },
-      { el: HUD.exit,  pos: cp.clone().add(fwd.clone().multiplyScalar(1.35)).add(right.clone().multiplyScalar(0.64)), y: cp.y - 0.4 },
-      { el: HUD.guide, pos: cp.clone().add(fwd.clone().multiplyScalar(1.55)), y: cp.y }
-    ];
+    var places = hudPlaceDefs(cp, fwd, right);
     places.forEach(function (p) {
       var el = p.el;
       if (!el || el.__worldFixed) return;
@@ -284,13 +282,49 @@
         pos: cur ? cur.clone() : new THREE.Vector3(0, 0, 0),
         parent: el.parentNode
       };
-      p.pos.y = p.y;
+      p.pos.y += p.dy;
       el.parentNode.removeChild(el);
       root.appendChild(el);
       el.setAttribute('position', p.pos);
       // Смотрит на пользователя, но не следует за поворотами его головы
       el.setAttribute('billboard', '');
       el.__worldFixed = true;
+    });
+    // Гироскоп задал реальную ориентацию чуть позже входа —
+    // переанкорируем уже закреплённые элементы к актуальному взгляду.
+    setTimeout(function () {
+      if (State.isVRMode || State.stereo) VR.reanchorHudInWorld();
+    }, 450);
+  };
+
+  // Общие определения мест HUD: на линии взгляда, небольшой сдвиг вниз.
+  function hudPlaceDefs(cp, fwd, right) {
+    return [
+      { el: HUD.info,  pos: cp.clone().add(fwd.clone().multiplyScalar(1.5)),  dy: -0.16 },
+      { el: HUD.exit,  pos: cp.clone().add(fwd.clone().multiplyScalar(1.35)).add(right.clone().multiplyScalar(0.64)), dy: -0.12 },
+      { el: HUD.guide, pos: cp.clone().add(fwd.clone().multiplyScalar(1.55)), dy: 0 }
+    ];
+  }
+
+  VR.reanchorHudInWorld = function () {
+    if (!State.camera) return;
+    var cam = State.camera;
+    var cp = new THREE.Vector3();
+    cam.getWorldPosition(cp);
+    var q = new THREE.Quaternion();
+    if (cam.getWorldQuaternion) cam.getWorldQuaternion(q);
+    var fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
+    if (fwd.lengthSq() < 0.5) fwd.set(0, 0, -1);
+    fwd.normalize();
+    var right = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+    right.y = 0;
+    if (right.lengthSq() < 0.5) right.set(0, 0, 1);
+    right.normalize();
+    hudPlaceDefs(cp, fwd, right).forEach(function (p) {
+      var el = p.el;
+      if (!el || !el.__worldFixed) return;
+      p.pos.y += p.dy;
+      el.setAttribute('position', p.pos);
     });
   };
 
